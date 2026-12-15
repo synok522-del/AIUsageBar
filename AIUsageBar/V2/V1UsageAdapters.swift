@@ -11,11 +11,13 @@ enum V1UsageAdapters {
                 meterId: "chatgpt.primary_window",
                 window: .unknown,
                 windowLabel: .primaryWindow,
+                availability: usage.sessionRemainingPercent == nil ? .unavailable : .available,
                 remainingPercent: usage.sessionRemainingPercent,
-                usedPercent: max(0, 100 - usage.sessionRemainingPercent),
+                usedPercent: usage.sessionRemainingPercent.map { 100 - $0 },
                 resetAt: usage.sessionResetAt,
-                isDisplayedPrimary: true,
-                resetText: usage.resetText
+                isDisplayedPrimary: usage.sessionRemainingPercent != nil,
+                resetText: usage.resetText,
+                windowDurationSeconds: usage.hasExplicitLengths && usage.sessionRemainingPercent != nil ? 18_000 : nil
             )
         ]
         let secondaryRemaining = usage.weeklyRemainingPercent
@@ -25,11 +27,13 @@ enum V1UsageAdapters {
                 window: .unknown,
                 windowLabel: .secondaryWindow,
                 availability: usage.weeklyUnavailable ? .unavailable : .available,
+                unavailableReason: usage.weeklyUnavailableReason,
                 remainingPercent: secondaryRemaining,
                 usedPercent: secondaryRemaining.map { max(0, 100 - $0) },
                 resetAt: usage.weeklyUnavailable ? nil : usage.weeklyResetAt,
-                isDisplayedPrimary: false,
-                resetText: usage.weeklyUnavailable ? nil : usage.weeklyResetText
+                isDisplayedPrimary: usage.sessionRemainingPercent == nil,
+                resetText: usage.weeklyUnavailable ? nil : usage.weeklyResetText,
+                windowDurationSeconds: usage.hasExplicitLengths && !usage.weeklyUnavailable ? 604_800 : nil
             )
         )
         let accountKey = UsageIdentity.accountKey(from: token)
@@ -63,10 +67,11 @@ enum V1UsageAdapters {
                     meterId: "claude.five_hour",
                     window: .unknown,
                     windowLabel: .fiveHourWindow,
+                    availability: usage.sessionRemainingPercent == nil ? .unavailable : .available,
                     remainingPercent: usage.sessionRemainingPercent,
-                    usedPercent: max(0, 100 - usage.sessionRemainingPercent),
+                    usedPercent: usage.sessionRemainingPercent.map { 100 - $0 },
                     resetAt: usage.sessionResetAt,
-                    isDisplayedPrimary: true,
+                    isDisplayedPrimary: usage.sessionRemainingPercent != nil,
                     resetText: usage.resetText
                 ),
                 UsageMeter(
@@ -74,10 +79,11 @@ enum V1UsageAdapters {
                     window: .unknown,
                     windowLabel: .sevenDayWindow,
                     availability: usage.weeklyRemainingPercent == nil ? .unavailable : .available,
+                    unavailableReason: usage.weeklyUnavailableReason,
                     remainingPercent: usage.weeklyRemainingPercent,
                     usedPercent: usage.weeklyRemainingPercent.map { max(0, 100 - $0) },
                     resetAt: usage.weeklyRemainingPercent == nil ? nil : usage.weeklyResetAt,
-                    isDisplayedPrimary: false,
+                    isDisplayedPrimary: usage.sessionRemainingPercent == nil,
                     resetText: usage.weeklyRemainingPercent == nil ? nil : usage.weeklyResetText
                 )
             ],
@@ -117,7 +123,7 @@ enum V1UsageAdapters {
                 remainingPercent: usage.sessionRemainingPercent,
                 usedPercent: max(0, 100 - usage.sessionRemainingPercent),
                 resetAt: usage.sessionResetAt,
-                isDisplayedPrimary: usage.weeklyRemainingPercent == nil,
+                isDisplayedPrimary: false,
                 resetText: usage.resetText,
                 windowDurationSeconds: usage.sessionWindowSeconds > 0 ? usage.sessionWindowSeconds : nil
             )
@@ -137,12 +143,62 @@ enum V1UsageAdapters {
                 )
             )
         }
+        if usage.weeklyRemainingPercent == nil {
+            meters.append(UsageMeter(
+                meterId: "grok.weekly", window: .weekly, windowLabel: .weeklyWindow,
+                availability: .unavailable, unavailableReason: usage.weeklyUnavailableReason,
+                remainingPercent: nil, usedPercent: nil, resetAt: nil, isDisplayedPrimary: true
+            ))
+        }
         let accountKey = UsageIdentity.accountKey(from: sso)
         return UsageSnapshot(
             provider: .grok,
             accountKey: accountKey,
             accountKeyUnavailable: accountKey == nil,
             sourceType: .appWebKit,
+            asOf: asOf,
+            meters: meters,
+            health: .available
+        )
+    }
+
+    static func antigravitySnapshot(
+        usage: AntigravityUsage,
+        accountKey: String = AntigravityProductionUsageSource.localCLIAccountKey,
+        asOf: Date = Date()
+    ) -> UsageSnapshot {
+        let meters: [UsageMeter] = [
+            UsageMeter(
+                meterId: "antigravity.five_hour",
+                window: .rolling5Hour,
+                windowLabel: .fiveHourWindow,
+                availability: usage.sessionRemainingPercent == nil ? .unavailable : .available,
+                remainingPercent: usage.sessionRemainingPercent,
+                usedPercent: usage.sessionRemainingPercent.map { max(0, 100 - $0) },
+                resetAt: usage.sessionResetAt,
+                isDisplayedPrimary: usage.sessionRemainingPercent != nil,
+                resetText: usage.resetText,
+                windowDurationSeconds: usage.sessionRemainingPercent != nil ? 18_000 : nil
+            ),
+            UsageMeter(
+                meterId: "antigravity.weekly",
+                window: .weekly,
+                windowLabel: .weeklyWindow,
+                availability: usage.weeklyRemainingPercent == nil ? .unavailable : .available,
+                unavailableReason: usage.weeklyUnavailableReason,
+                remainingPercent: usage.weeklyRemainingPercent,
+                usedPercent: usage.weeklyRemainingPercent.map { max(0, 100 - $0) },
+                resetAt: usage.weeklyRemainingPercent == nil ? nil : usage.weeklyResetAt,
+                isDisplayedPrimary: usage.sessionRemainingPercent == nil,
+                resetText: usage.weeklyRemainingPercent == nil ? nil : usage.weeklyResetText,
+                windowDurationSeconds: usage.weeklyRemainingPercent != nil ? 604_800 : nil
+            )
+        ]
+        return UsageSnapshot(
+            provider: .antigravity,
+            accountKey: accountKey,
+            accountKeyUnavailable: accountKey.isEmpty,
+            sourceType: .officialLocalQuotaState,
             asOf: asOf,
             meters: meters,
             health: .available

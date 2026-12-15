@@ -79,15 +79,21 @@ AIUsageBar 為獨立專案，與 OpenAI、Anthropic、xAI 或 Google 無隸屬�
 
 ## Development / 開發
 
-This public repository contains source through 1.1.0 (Build 5). To open the Build 5 source revision in Xcode:
+This repository contains the AIUsageBar 1.2.0 (Build 6) source as a snapshot of build source `557083f4ade7269a57cfc1362d27a1cba5f8e9ff`. The `v1.2.0` tag points to this snapshot. To open it in Xcode:
+
+本儲存庫收錄 AIUsageBar 1.2.0（Build 6）的原始碼，取自建置來源 `557083f4ade7269a57cfc1362d27a1cba5f8e9ff` 的快照。`v1.2.0` 標籤指向此快照。若要在 Xcode 開啟：
 
 ```sh
 git clone https://github.com/synok522-del/AIUsageBar.git
 cd AIUsageBar
-git checkout ec4586b62e23a6098fc7247ec9f34b6915d8366f
+git switch --detach v1.2.0
 open AIUsageBar.xcodeproj
 ```
 
 An Xcode development build is not the signed production DMG. Xcode 開發版並非已簽署的正式 DMG。
 
-此公開儲存庫的原始碼涵蓋至 1.1.0（Build 5）。
+## License / 授權
+
+MIT — see [LICENSE](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+採用 MIT 授權，詳見 [LICENSE](LICENSE)。第三方授權聲明請見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -9,7 +9,7 @@
 import Foundation
 
 struct ClaudeUsage {
-    let sessionRemainingPercent: Int
+    let sessionRemainingPercent: Int?
     let weeklyRemainingPercent: Int?
     let resetText: String
     let weeklyResetText: String
@@ -18,16 +18,20 @@ struct ClaudeUsage {
     let organizationID: String?
     let organizationName: String?
 
+    let weeklyUnavailableReason: UsageUnavailableReason?
+
     init(
-        sessionRemainingPercent: Int,
+        sessionRemainingPercent: Int?,
         weeklyRemainingPercent: Int?,
         resetText: String,
         weeklyResetText: String,
         sessionResetAt: Date? = nil,
         weeklyResetAt: Date? = nil,
         organizationID: String? = nil,
-        organizationName: String? = nil
+        organizationName: String? = nil,
+        weeklyUnavailableReason: UsageUnavailableReason? = nil
     ) {
+        self.weeklyUnavailableReason = weeklyRemainingPercent == nil ? (weeklyUnavailableReason ?? .absent) : nil
         self.sessionRemainingPercent = sessionRemainingPercent
         self.weeklyRemainingPercent = weeklyRemainingPercent
         self.resetText = resetText

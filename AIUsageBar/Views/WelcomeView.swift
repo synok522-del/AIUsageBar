@@ -4,17 +4,20 @@ struct WelcomePresentationPolicy {
     let isClaudeLoggedIn: Bool
     let isChatGPTLoggedIn: Bool
     let isGrokLoggedIn: Bool
+    let isAntigravityEnabled: Bool
     let isSuppressedForCurrentSession: Bool
 
     init(
         isClaudeLoggedIn: Bool,
         isChatGPTLoggedIn: Bool,
         isGrokLoggedIn: Bool = false,
+        isAntigravityEnabled: Bool = false,
         isSuppressedForCurrentSession: Bool
     ) {
         self.isClaudeLoggedIn = isClaudeLoggedIn
         self.isChatGPTLoggedIn = isChatGPTLoggedIn
         self.isGrokLoggedIn = isGrokLoggedIn
+        self.isAntigravityEnabled = isAntigravityEnabled
         self.isSuppressedForCurrentSession = isSuppressedForCurrentSession
     }
 
@@ -23,7 +26,7 @@ struct WelcomePresentationPolicy {
             return false
         }
 
-        return !isClaudeLoggedIn && !isChatGPTLoggedIn && !isGrokLoggedIn
+        return !isClaudeLoggedIn && !isChatGPTLoggedIn && !isGrokLoggedIn && !isAntigravityEnabled
     }
 }
 

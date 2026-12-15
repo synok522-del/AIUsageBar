@@ -48,7 +48,7 @@ struct AstraTakeoverTests {
         #expect(source.cookieHeaders.count == 2)
     }
 
-    @Test func elapsedResetAtAfterLoadUpdatesRemainingWithoutFormatError() async throws {
+    @Test func elapsedResetAtAfterLoadMasksRemainingWithoutFormatError() async throws {
         let source = ControllableChatGPTUsageService()
         let reset = Date().addingTimeInterval(60)
         source.enqueue(.success(ChatGPTUsage(sessionRemainingPercent: 40, resetText: "old",
@@ -65,7 +65,7 @@ struct AstraTakeoverTests {
         while source.cookieHeaders.count < 2 { await Task.yield() }
         while vm.isLoading { await Task.yield() }
         #expect(vm.chatGPT.isLoaded)
-        #expect(vm.chatGPT.sessionPercent == 100)
+        #expect(vm.chatGPT.sessionPercent == nil)
         #expect(vm.chatGPT.errorMessage == nil)
         #expect(!vm.statusMessage.contains(L10n.invalidPayloadMarker))
     }
@@ -321,14 +321,6 @@ struct AstraTakeoverTests {
                 weeklyRelativeResetText: nil), sso: "A")
         }
         #expect(snapshot(7200).cacheIdentities != snapshot(14400).cacheIdentities)
-    }
-
-    @Test func grokCannotRedirectCredentialsToHTTP() {
-        let origin = URL(string: "https://grok.com/rest/rate-limits")!
-        let request = URLRequest(url: URL(string: "http://grok.com/rest/rate-limits")!)
-        #expect(GrokRedirectPolicy.requestAfterRedirect(request, originalURL: origin) == nil)
-        let crossOrigin = URLRequest(url: URL(string: "https://accounts.grok.com/continue")!)
-        #expect(GrokRedirectPolicy.requestAfterRedirect(crossOrigin, originalURL: origin) == nil)
     }
 
     @Test func credentialsCannotFollowCrossOriginOrDowngrade() {

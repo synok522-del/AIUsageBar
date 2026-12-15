@@ -129,7 +129,8 @@ struct UsagePanelView: View {
         ProviderVisibilityPolicy(
             chatGPTSessionToken: viewModel.chatGPTSessionToken,
             claudeSessionKey: viewModel.claudeSessionKey,
-            grokSessionToken: viewModel.grokSessionToken
+            grokSessionToken: viewModel.grokSessionToken,
+            isAntigravityEnabled: viewModel.antigravityEnabled
         )
     }
 
@@ -146,11 +147,7 @@ struct UsagePanelView: View {
                 sessionRowLabel: L10n.windowLabel(viewModel.chatGPT.sessionWindowLabel),
                 sessionAccessibilityLabel: L10n.windowLabel(viewModel.chatGPT.sessionWindowLabel),
                 weeklyRowLabel: L10n.windowLabel(viewModel.chatGPT.weeklyWindowLabel),
-                weeklyAccessibilityLabel: L10n.windowLabel(viewModel.chatGPT.weeklyWindowLabel),
-                sessionResetText: viewModel.chatGPT.resetText,
-                weeklyResetText: viewModel.chatGPT.weeklyResetText.isEmpty
-                    ? nil
-                    : L10n.resetsAbsolute(viewModel.chatGPT.weeklyResetText)
+                weeklyAccessibilityLabel: L10n.windowLabel(viewModel.chatGPT.weeklyWindowLabel)
             )
 
         case .claude:
@@ -162,31 +159,92 @@ struct UsagePanelView: View {
                 sessionRowLabel: L10n.windowLabel(viewModel.claude.sessionWindowLabel),
                 sessionAccessibilityLabel: L10n.windowLabel(viewModel.claude.sessionWindowLabel),
                 weeklyRowLabel: L10n.windowLabel(viewModel.claude.weeklyWindowLabel),
-                weeklyAccessibilityLabel: L10n.windowLabel(viewModel.claude.weeklyWindowLabel),
-                sessionResetText: viewModel.claude.resetText,
-                weeklyResetText: viewModel.claude.weeklyResetText.isEmpty
-                    ? nil
-                    : L10n.resetsAbsolute(viewModel.claude.weeklyResetText),
-                diagnosticFootnotes: viewModel.claude.organizationDiagnostic.map { [$0] } ?? []
+                weeklyAccessibilityLabel: L10n.windowLabel(viewModel.claude.weeklyWindowLabel)
             )
 
         case .grok:
             let presentation = GrokCardPresentation.from(viewModel.grok)
-            providerCard(
+            ModernCard(
                 title: "Grok",
-                info: viewModel.grok,
-                supportsWeeklyQuota: presentation.showsWeeklyRow,
-                showsSessionRow: presentation.showsSessionRow,
-                sessionRowLabel: GrokService.sessionRowLabel(
-                    windowSeconds: viewModel.grok.sessionWindowSeconds
-                ),
-                sessionAccessibilityLabel: GrokService.sessionRowLabel(
-                    windowSeconds: viewModel.grok.sessionWindowSeconds
-                ),
+                session: nil,
+                sessionRowLabel: nil,
+                sessionAccessibilityLabel: "",
+                weekly: presentation.weeklyPercent,
                 weeklyRowLabel: L10n.weekly,
                 weeklyAccessibilityLabel: L10n.weekly,
-                sessionResetText: presentation.showsSessionRow ? presentation.sessionResetText : nil,
-                weeklyResetText: presentation.showsWeeklyRow ? presentation.weeklyResetText : nil
+                weeklyUnavailableText: presentation.weeklyUnavailableText,
+                reset: presentation.weeklyResetText ?? "",
+                footnotes: viewModel.grok.isLoaded
+                    ? [viewModel.grok.providerFreshnessCaption(),
+                       viewModel.grok.unavailableReason.map { L10n.windowDataUnavailable + " · " + $0.localizedDescription }].compactMap { $0 }
+                    : [viewModel.grok.errorMessage ?? L10n.updating]
+            )
+
+        case .antigravity:
+            antigravityCard(info: viewModel.antigravity)
+        }
+    }
+
+    @ViewBuilder
+    private func antigravityCard(info: UsageInfo) -> some View {
+        let presentation = AntigravityCardPresentation.from(info)
+        if let stateText = presentation.stateText {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Antigravity")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+
+                Text(stateText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !presentation.footnotes.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(presentation.footnotes.indices, id: \.self) { index in
+                            Text(presentation.footnotes[index])
+                                .font(.system(size: 10))
+                                .foregroundStyle(Theme.textSecondary.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .fill(Theme.card.opacity(0.96))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 21, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Theme.purple.opacity(0.28),
+                                        Theme.pink.opacity(0.12)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1
+                            )
+                            .accessibilityHidden(true)
+                    }
+                    .accessibilityHidden(true)
+            }
+            .shadow(color: Theme.purple.opacity(0.16), radius: 18, y: 8)
+        } else {
+            ModernCard(
+                title: "Antigravity",
+                session: presentation.sessionPercent,
+                sessionRowLabel: L10n.windowLabel(info.sessionWindowLabel),
+                sessionAccessibilityLabel: L10n.windowLabel(info.sessionWindowLabel),
+                weekly: presentation.weeklyPercent,
+                weeklyRowLabel: L10n.windowLabel(info.weeklyWindowLabel),
+                weeklyAccessibilityLabel: L10n.windowLabel(info.weeklyWindowLabel),
+                weeklyUnavailableText: presentation.weeklyUnavailableText,
+                reset: presentation.resetText,
+                footnotes: presentation.footnotes
             )
         }
     }
@@ -236,17 +294,15 @@ struct UsagePanelView: View {
         sessionRowLabel: String?,
         sessionAccessibilityLabel: String,
         weeklyRowLabel: String,
-        weeklyAccessibilityLabel: String,
-        sessionResetText: String?,
-        weeklyResetText: String?,
-        diagnosticFootnotes: [String] = []
+        weeklyAccessibilityLabel: String
     ) -> some View {
 
+        let info = info.current()
         let weeklyRow = OptionalMeterRowBinding(
             isSupported: supportsWeeklyQuota,
             info: info,
-            unavailableText: L10n.windowDataUnavailable,
-            resetText: weeklyResetText
+            unavailableText: L10n.windowDataUnavailable + (info.weeklyUnavailableReason.map { " · " + $0.localizedDescription } ?? ""),
+            resetText: nil
         )
 
         if info.isLoaded {
@@ -260,9 +316,9 @@ struct UsagePanelView: View {
                 weeklyRowLabel: weeklyRowLabel,
                 weeklyAccessibilityLabel: weeklyAccessibilityLabel,
                 weeklyUnavailableText: weeklyRow.unavailableText,
-                sessionResetText: sessionResetText,
-                weeklyResetText: weeklyRow.resetText,
-                footnotes: diagnosticFootnotes + [info.providerFreshnessCaption()].compactMap { $0 }
+                reset: info.cardResetText,
+                footnotes: [info.providerFreshnessCaption(),
+                    info.unavailableReason.map { L10n.windowDataUnavailable + " · " + $0.localizedDescription }].compactMap { $0 }
             )
 
         } else if let error = info.errorMessage {
@@ -273,6 +329,8 @@ struct UsagePanelView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
 
+                Text(L10n.windowDataUnavailable + (info.unavailableReason.map { " · " + $0.localizedDescription } ?? ""))
+                    .font(.caption)
                 Text(error)
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.pink)
@@ -302,8 +360,7 @@ struct UsagePanelView: View {
                 weeklyRowLabel: weeklyRowLabel,
                 weeklyAccessibilityLabel: weeklyAccessibilityLabel,
                 weeklyUnavailableText: nil,
-                sessionResetText: nil,
-                weeklyResetText: nil,
+                reset: "",
                 footnotes: [L10n.updating]
 
             )

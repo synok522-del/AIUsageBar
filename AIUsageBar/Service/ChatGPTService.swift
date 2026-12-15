@@ -21,50 +21,36 @@ struct ChatGPTService: ChatGPTUsageFetching {
     }
 
     static func parseUsage(_ usage: [String: Any]) throws -> ChatGPTUsage {
-        guard let rateLimit = usage["rate_limit"] as? [String: Any],
-              let primaryWindow = rateLimit["primary_window"] as? [String: Any] else {
-            throw AIUsageServiceError.invalidPayload(
-                "ChatGPT rate_limit.primary_window"
-            )
+        let rateLimit = try ServiceSupport.usageDictionary(usage["rate_limit"])
+        let slots = [rateLimit["primary_window"], rateLimit["secondary_window"]]
+        let lengths = slots.map { ($0 as? [String: Any])?["limit_window_seconds"] }
+        let explicit = lengths.contains { $0 != nil }
+        let seconds = lengths.map { try? ServiceSupport.usageNumber($0) }
+
+        // Resolve claims before reading percentages. A broken duplicate still conflicts.
+        func window(_ duration: Double, position: Int) -> Any? {
+            guard explicit else { return slots[position] }
+            let matches = seconds.indices.filter { seconds[$0] == duration }
+            return matches.count == 1 ? slots[matches[0]] : nil
         }
-
-        let usedPercent = try ServiceSupport.requiredPercent(
-            primaryWindow["used_percent"],
-            serviceName: "ChatGPT",
-            field: "rate_limit.primary_window.used_percent"
+        let session = window(18_000, position: 0)
+        let weekly = window(604_800, position: 1)
+        let pair = try UsageWindowPair(session: session, weekly: weekly, field: "used_percent",
+                                       allowUnmapped: explicit && session == nil && weekly == nil)
+        let sessionReset = pair.session?["reset_at"]
+        let weeklyReset = pair.weekly?["reset_at"]
+        let absolute = ServiceSupport.absoluteResetText(weeklyReset)
+        var result = ChatGPTUsage(
+            sessionRemainingPercent: pair.sessionRemaining,
+            resetText: ServiceSupport.resetText(sessionReset),
+            weeklyRemainingPercent: pair.weeklyRemaining,
+            weeklyResetText: absolute.isEmpty ? nil : absolute,
+            sessionResetAt: ServiceSupport.resetDate(sessionReset),
+            weeklyResetAt: ServiceSupport.resetDate(weeklyReset),
+            weeklyUnavailableReason: pair.weeklyReason
         )
-
-        var weeklyRemainingPercent: Int?
-        var weeklyResetText: String?
-        var weeklyResetAt: Date?
-
-        if let secondaryWindow = rateLimit["secondary_window"] as? [String: Any],
-           let weeklyUsedPercent = try? ServiceSupport.requiredPercent(
-               secondaryWindow["used_percent"],
-               serviceName: "ChatGPT",
-               field: "rate_limit.secondary_window.used_percent"
-           ) {
-            weeklyRemainingPercent = max(0, 100 - weeklyUsedPercent)
-            weeklyResetAt = ServiceSupport.resetDate(secondaryWindow["reset_at"])
-
-            let formattedReset = ServiceSupport.absoluteResetText(
-                secondaryWindow["reset_at"]
-            )
-            weeklyResetText = formattedReset.isEmpty ? nil : formattedReset
-        } else {
-            weeklyRemainingPercent = nil
-            weeklyResetText = nil
-        }
-
-        return ChatGPTUsage(
-            sessionRemainingPercent: max(0, 100 - usedPercent),
-            resetText: ServiceSupport.resetText(primaryWindow["reset_at"]),
-            weeklyRemainingPercent: weeklyRemainingPercent,
-            weeklyResetText: weeklyResetText,
-            sessionResetAt: ServiceSupport.resetDate(primaryWindow["reset_at"]),
-            weeklyResetAt: weeklyResetAt,
-            weeklyUnavailable: weeklyRemainingPercent == nil
-        )
+        result.hasExplicitLengths = explicit
+        return result
     }
 
     private func fetchAccessToken(cookieHeader: String) async throws -> String {

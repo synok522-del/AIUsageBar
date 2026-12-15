@@ -21,6 +21,7 @@ struct PersistedLastGoodMeter: Codable, Equatable, Sendable {
     var window: String
     var windowLabel: String? = nil
     var availability: String? = nil
+    var unavailableReason: UsageUnavailableReason? = nil
     var remainingPercent: Int?
     var usedPercent: Int?
     var resetAt: Date?
@@ -104,6 +105,7 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
                     window: meter.window.rawValue,
                     windowLabel: meter.windowLabel.rawValue,
                     availability: meter.availability.rawValue,
+                    unavailableReason: meter.unavailableReason,
                     remainingPercent: meter.remainingPercent,
                     usedPercent: meter.usedPercent,
                     resetAt: meter.resetAt,
@@ -139,7 +141,7 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
             return nil
         }
 
-        let meters: [UsageMeter] = record.meters.compactMap { meter in
+        var meters: [UsageMeter] = record.meters.compactMap { meter in
             guard let window = UsageWindow(rawValue: meter.window), !meter.meterId.isEmpty else {
                 return nil
             }
@@ -162,10 +164,11 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
                 window: window,
                 windowLabel: windowLabel,
                 availability: availability,
+                unavailableReason: meter.unavailableReason,
                 remainingPercent: meter.remainingPercent,
                 usedPercent: meter.usedPercent,
                 resetAt: meter.resetAt,
-                isDisplayedPrimary: meter.isDisplayedPrimary,
+                isDisplayedPrimary: provider == .grok ? meter.meterId == "grok.weekly" : meter.isDisplayedPrimary,
                 resetText: nil,
                 weeklyRelativeResetText: nil,
                 absoluteUsed: meter.absoluteUsed,
@@ -178,6 +181,48 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
         }
         guard meters.count == record.meters.count, !meters.isEmpty else {
             return nil
+        }
+
+        if provider == .chatGPT || provider == .claude || provider == .antigravity {
+            guard Set(meters.map(\.meterId)).count == meters.count else { return nil }
+            let chat = provider == .chatGPT
+            let shortID: String
+            let weekID: String
+            let shortLabel: UsageWindowLabel
+            let weekLabel: UsageWindowLabel
+            switch provider {
+            case .chatGPT:
+                shortID = "chatgpt.primary_window"
+                weekID = "chatgpt.secondary_window"
+                shortLabel = .primaryWindow
+                weekLabel = .secondaryWindow
+            case .claude:
+                shortID = "claude.five_hour"
+                weekID = "claude.seven_day"
+                shortLabel = .fiveHourWindow
+                weekLabel = .sevenDayWindow
+            default:
+                shortID = "antigravity.five_hour"
+                weekID = "antigravity.weekly"
+                shortLabel = .fiveHourWindow
+                weekLabel = .weeklyWindow
+            }
+            let explicit = chat && meters.contains { $0.windowDurationSeconds != nil }
+            func resolve(_ id: String, seconds: Int, label: UsageWindowLabel) -> UsageMeter? {
+                let claims = meters.filter { explicit ? $0.windowDurationSeconds == seconds : $0.meterId == id }
+                guard claims.count == 1 else { return nil }
+                var meter = claims[0]
+                meter.meterId = id
+                meter.windowLabel = label
+                return meter
+            }
+            var short = resolve(shortID, seconds: 18_000, label: shortLabel)
+            var week = resolve(weekID, seconds: 604_800, label: weekLabel)
+            let useShort = short?.remainingPercent != nil
+            short?.isDisplayedPrimary = useShort
+            week?.isDisplayedPrimary = !useShort
+            meters = [short, week].compactMap { $0 }
+            guard !meters.isEmpty else { return nil }
         }
 
         return UsageSnapshot(
@@ -199,6 +244,8 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
         case "claude.seven_day": .sevenDayWindow
         case "grok.short": .shortWindow
         case "grok.weekly": .weeklyWindow
+        case "antigravity.five_hour": .fiveHourWindow
+        case "antigravity.weekly": .weeklyWindow
         default: .primaryWindow
         }
     }
@@ -206,54 +253,55 @@ final class LastGoodUsageStore: LastGoodUsageStoring, @unchecked Sendable {
 
 enum UsageInfoFromSnapshot {
     static func make(_ snapshot: UsageSnapshot, stale: Bool, now: Date = Date()) -> UsageInfo? {
-        guard let primary = snapshot.displayedPrimaryMeter else {
+        guard let primary = snapshot.displayedPrimaryMeter
+                ?? (snapshot.provider == .grok ? snapshot.meters.first : nil) else {
             return nil
         }
 
         switch snapshot.provider {
-        case .chatGPT:
-            let weekly = displayedSecondary(
-                snapshot.meters.first(where: { $0.meterId == "chatgpt.secondary_window" }),
-                observedAt: snapshot.asOf,
-                now: now
-            )
-            return UsageInfo(
-                sessionPercent: primary.remainingPercent ?? 0,
-                weeklyPercent: weekly?.percent ?? 0,
-                weeklyAvailable: weekly != nil,
-                weeklyUnavailable: weekly == nil,
-                resetText: relativeReset(primary.resetAt, now: now),
-                weeklyResetText: weekly.flatMap { absoluteReset($0.resetAt) } ?? "",
-                sessionResetText: relativeReset(primary.resetAt, now: now),
-                sessionWindowLabel: primary.windowLabel,
-                weeklyWindowLabel: snapshot.meters.first(where: { $0.meterId == "chatgpt.secondary_window" })?.windowLabel ?? .secondaryWindow,
-                isLoaded: true,
-                errorMessage: nil,
-                isStale: stale,
-                observedAt: snapshot.asOf
-            )
-        case .claude:
-            let session = snapshot.meters.first(where: { $0.meterId == "claude.five_hour" })
-            let weeklyMeter = snapshot.meters.first(where: { $0.meterId == "claude.seven_day" })
-            guard let session, let sessionPercent = session.remainingPercent else {
-                return nil
+        case .chatGPT, .claude, .antigravity:
+            let sessionID: String
+            let weeklyID: String
+            let sessionLabel: UsageWindowLabel
+            let weeklyLabel: UsageWindowLabel
+            switch snapshot.provider {
+            case .chatGPT:
+                sessionID = "chatgpt.primary_window"
+                weeklyID = "chatgpt.secondary_window"
+                sessionLabel = .primaryWindow
+                weeklyLabel = .secondaryWindow
+            case .claude:
+                sessionID = "claude.five_hour"
+                weeklyID = "claude.seven_day"
+                sessionLabel = .fiveHourWindow
+                weeklyLabel = .sevenDayWindow
+            default:
+                sessionID = "antigravity.five_hour"
+                weeklyID = "antigravity.weekly"
+                sessionLabel = .fiveHourWindow
+                weeklyLabel = .weeklyWindow
             }
+            let session = snapshot.meters.first { $0.meterId == sessionID }
+            let weeklyMeter = snapshot.meters.first { $0.meterId == weeklyID }
             let weekly = displayedSecondary(weeklyMeter, observedAt: snapshot.asOf, now: now)
+            let reset = relativeReset(session?.resetAt, now: now)
             return UsageInfo(
-                sessionPercent: sessionPercent,
+                sessionPercent: session?.remainingPercent,
                 weeklyPercent: weekly?.percent ?? 0,
                 weeklyAvailable: weekly != nil,
                 weeklyUnavailable: weekly == nil,
-                resetText: relativeReset(session.resetAt, now: now),
+                resetText: reset,
                 weeklyResetText: weekly.flatMap { absoluteReset($0.resetAt) } ?? "",
-                sessionResetText: relativeReset(session.resetAt, now: now),
-                sessionWindowLabel: session.windowLabel,
-                weeklyWindowLabel: weeklyMeter?.windowLabel ?? .sevenDayWindow,
+                sessionResetText: reset,
+                sessionWindowLabel: sessionLabel,
+                weeklyWindowLabel: weeklyLabel,
                 isLoaded: true,
-                errorMessage: nil,
                 isStale: stale,
-                observedAt: snapshot.asOf
-            )
+                observedAt: snapshot.asOf,
+                weeklyUnavailableReason: weekly == nil ? (weeklyMeter?.unavailableReason ?? .absent) : nil,
+                sessionResetAt: session?.resetAt,
+                weeklyResetAt: weekly?.resetAt
+            ).current(at: now)
         case .grok:
             let short = snapshot.meters.first(where: { $0.meterId == "grok.short" })
             let weekly = displayedSecondary(
@@ -261,7 +309,7 @@ enum UsageInfoFromSnapshot {
                 observedAt: snapshot.asOf,
                 now: now
             )
-            let sessionPercent = short?.remainingPercent ?? primary.remainingPercent ?? 0
+            let sessionPercent = short?.remainingPercent ?? 0
             let sessionResetText = relativeReset(short?.resetAt ?? (weekly == nil ? primary.resetAt : nil), now: now)
             let weeklyRelativeResetText = weekly.map { relativeReset($0.resetAt, now: now) }
             return UsageInfo(
@@ -277,7 +325,9 @@ enum UsageInfoFromSnapshot {
                 isLoaded: true,
                 errorMessage: nil,
                 isStale: stale,
-                observedAt: snapshot.asOf
+                observedAt: snapshot.asOf,
+                weeklyUnavailableReason: weekly == nil ? (snapshot.meters.first { $0.meterId == "grok.weekly" }?.unavailableReason ?? .absent) : nil,
+                weeklyResetAt: weekly?.resetAt
             )
         default:
             return nil

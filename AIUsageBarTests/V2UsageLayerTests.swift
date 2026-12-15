@@ -624,8 +624,9 @@ struct V2UsageLayerTests {
             ),
             sso: "sso"
         )
-        #expect(grokFree.meters.first { $0.isDisplayedPrimary }?.meterId == "grok.short")
-        #expect(grokFree.meters.count == 1)
+        #expect(grokFree.meters.first { $0.isDisplayedPrimary }?.meterId == "grok.weekly")
+        #expect(grokFree.meters.count == 2)
+        #expect(grokFree.meters.last?.unavailableReason == .absent)
     }
 
     @Test("Same-meter equivalence helper stays strict")
@@ -669,7 +670,7 @@ struct V2UsageLayerTests {
         #expect(UsageIdentity.fingerprint("other") != key)
     }
 
-    @Test("Elapsed Grok weekly is omitted so short-window stays the displayed primary")
+    @Test("Elapsed Grok weekly is unavailable and never falls back to short-window")
     func elapsedGrokWeeklyIsOmittedFromSnapshot() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let snapshot = V1UsageAdapters.grokSnapshot(
@@ -686,8 +687,8 @@ struct V2UsageLayerTests {
             sso: "sso",
             asOf: now
         )
-        #expect(snapshot.displayedPrimaryMeter?.meterId == "grok.short")
-        #expect(snapshot.meters.contains(where: { $0.meterId == "grok.weekly" }) == false)
+        #expect(snapshot.displayedPrimaryMeter?.meterId == "grok.weekly")
+        #expect(snapshot.meters.first(where: { $0.meterId == "grok.weekly" })?.availability == .unavailable)
         #expect(
             snapshot.validity(now: now, expectedAccountKey: snapshot.accountKey) == .fresh
         )

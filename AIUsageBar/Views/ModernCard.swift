@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ModernCard: View {
+    static let meterLabelFont: Font = .system(size: 11)
+
     let title: String
     let session: Int?
     let sessionRowLabel: String?
@@ -9,8 +11,7 @@ struct ModernCard: View {
     let weeklyRowLabel: String
     let weeklyAccessibilityLabel: String
     let weeklyUnavailableText: String?
-    let sessionResetText: String?
-    let weeklyResetText: String?
+    let reset: String
     var footnotes: [String] = []
 
     var body: some View {
@@ -19,13 +20,12 @@ struct ModernCard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
 
-            if let session {
+            if session != nil || sessionRowLabel != nil {
                 ProgressLine(
                     rowLabel: sessionRowLabel,
                     accessibilityLabel: sessionAccessibilityLabel,
                     value: session,
-                    unavailableText: nil,
-                    resetText: sessionResetText
+                    unavailableText: session == nil ? L10n.windowDataUnavailable : nil
                 )
             }
 
@@ -34,8 +34,7 @@ struct ModernCard: View {
                     rowLabel: weeklyRowLabel,
                     accessibilityLabel: weeklyAccessibilityLabel,
                     value: weekly,
-                    unavailableText: nil,
-                    resetText: weeklyResetText
+                    unavailableText: nil
                 )
             }
             else if let weeklyUnavailableText {
@@ -43,9 +42,16 @@ struct ModernCard: View {
                     rowLabel: weeklyRowLabel,
                     accessibilityLabel: weeklyAccessibilityLabel,
                     value: nil,
-                    unavailableText: weeklyUnavailableText,
-                    resetText: weeklyResetText
+                    unavailableText: weeklyUnavailableText
                 )
+            }
+
+            if !reset.isEmpty {
+                Text(reset)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !footnotes.isEmpty {
@@ -90,7 +96,6 @@ private struct ProgressLine: View {
     let accessibilityLabel: String
     let value: Int?
     let unavailableText: String?
-    let resetText: String?
 
     private var percent: Int {
         min(max(value ?? 0, 0), 100)
@@ -101,10 +106,9 @@ private struct ProgressLine: View {
             HStack(spacing: 10) {
                 if let rowLabel {
                     Text(rowLabel)
-                        .font(.system(size: 11))
+                        .font(ModernCard.meterLabelFont)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.75)
                         .multilineTextAlignment(.leading)
                         .frame(width: 64, alignment: .leading)
                         .accessibilityHidden(true)
@@ -154,16 +158,6 @@ private struct ProgressLine: View {
                         .accessibilityHidden(true)
                 }
             }
-
-            if let resetText, !resetText.isEmpty {
-                Text(resetText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 74)
-                    .accessibilityHidden(true)
-            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
@@ -171,8 +165,6 @@ private struct ProgressLine: View {
     }
 
     private var accessibilityValue: String {
-        let meterValue = value.map(L10n.remainingPercent) ?? (unavailableText ?? L10n.windowDataUnavailable)
-        guard let resetText, !resetText.isEmpty else { return meterValue }
-        return "\(meterValue), \(resetText)"
+        value.map(L10n.remainingPercent) ?? (unavailableText ?? L10n.windowDataUnavailable)
     }
 }

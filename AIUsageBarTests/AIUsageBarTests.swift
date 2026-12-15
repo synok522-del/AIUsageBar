@@ -805,7 +805,7 @@ struct AIUsageBarTests {
     func claudeUsageParsingHandlesBoundariesAndDateFields() throws {
         let usage: [String: [String: Any]] = [
             "five_hour": [
-                "utilization": "0",
+                "utilization": 0,
                 "resets_at": "2026-08-18T12:34:56.789Z"
             ],
             "seven_day": [
@@ -854,7 +854,7 @@ struct AIUsageBarTests {
 
     @Test("Claude usage parsing handles missing payload values")
     func claudeUsageParsingRejectsMissingValues() {
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try ClaudeService.parseUsage([:])
         }
     }
@@ -879,7 +879,7 @@ struct AIUsageBarTests {
         #expect(changedSchema.weeklyResetAt == nil)
     }
 
-    @Test("Claude organization selection is stable and carries safe diagnostic context")
+    @Test("Claude organization selection preserves provider context internally")
     func claudeOrganizationSelectionAndDiagnosticContext() throws {
         let selected = try ClaudeService.selectOrganization(from: [[
             "id": " org-123456 ",
@@ -890,54 +890,39 @@ struct AIUsageBarTests {
             ["five_hour": ["utilization": 25]],
             organization: selected
         )
-        let diagnostic = ClaudeOrganizationPresentation.diagnostic(
-            organizationID: usage.organizationID,
-            name: usage.organizationName
-        )
 
         #expect(selected.id == "org-123456")
         #expect(selected.displayName == "Studio Team")
         #expect(usage.organizationID == "org-123456")
         #expect(usage.organizationName == "Studio Team")
-        #expect(diagnostic == L10n.claudeOrganizationNamed("Studio Team", "3456"))
-        #expect(diagnostic?.contains("org-123456") == false)
     }
 
-    @Test("Claude refuses ambiguous or incomplete organization lists")
-    func claudeOrganizationSelectionFailsClosed() {
-        var ambiguous: ClaudeOrganizationSelectionError?
-        do {
-            _ = try ClaudeService.selectOrganization(from: [
-                ["id": "org-one", "name": "One"],
-                ["uuid": "org-two", "name": "Two"]
-            ])
-        } catch {
-            ambiguous = error as? ClaudeOrganizationSelectionError
+    @Test("Claude selects the first organization and rejects a missing first identifier")
+    func claudeOrganizationSelectionFailsClosed() throws {
+        let selected = try ClaudeService.selectOrganization(from: [
+            ["uuid": "org-one", "name": " First\nTeam "],
+            ["id": "org-two", "name": "Second"], [:]
+        ])
+        let usage = try ClaudeService.parseUsage(["five_hour": ["utilization": 25]], organization: selected)
+        #expect(usage.organizationID == "org-one")
+        #expect(usage.organizationName == "First Team")
+        #expect(throws: ClaudeOrganizationSelectionError.unavailable) {
+            _ = try ClaudeService.selectOrganization(from: [["name": "Unknown"], ["id": "valid"]])
         }
-        #expect(ambiguous == .ambiguous)
-
-        var unavailable: ClaudeOrganizationSelectionError?
-        do {
-            _ = try ClaudeService.selectOrganization(from: [
-                ["id": "org-one"],
-                ["name": "Unknown identity"]
-            ])
-        } catch {
-            unavailable = error as? ClaudeOrganizationSelectionError
-        }
-        #expect(unavailable == .unavailable)
+        let idFirst = try ClaudeService.selectOrganization(from: [["id": "primary", "uuid": "fallback"]])
+        #expect(idFirst.id == "primary")
     }
 
-    @Test("Claude usage parsing rejects malformed required numbers")
-    func claudeUsageParsingRejectsMalformedRequiredNumbers() {
+    @Test("Claude rejects a malformed session but preserves valid weekly usage")
+    func claudeUsageParsingRejectsMalformedSessionOnly() throws {
         let usage: [String: [String: Any]] = [
             "five_hour": ["utilization": "not-a-number"],
             "seven_day": ["utilization": 0]
         ]
 
-        #expect(throws: AIUsageServiceError.self) {
-            _ = try ClaudeService.parseUsage(usage)
-        }
+        let result = try ClaudeService.parseUsage(usage)
+        #expect(result.sessionRemainingPercent == nil)
+        #expect(result.weeklyRemainingPercent == 100)
     }
 
     @Test("ChatGPT usage parsing returns remaining percentages")
@@ -945,7 +930,7 @@ struct AIUsageBarTests {
         let usage: [String: Any] = [
             "rate_limit": [
                 "primary_window": [
-                    "used_percent": "100",
+                    "used_percent": 100,
                     "reset_at": "1700000000000"
                 ]
             ]
@@ -960,7 +945,7 @@ struct AIUsageBarTests {
 
     @Test("ChatGPT usage parsing handles missing payload values")
     func chatGPTUsageParsingRejectsMissingValues() {
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try ChatGPTService.parseUsage([:])
         }
     }
@@ -975,7 +960,7 @@ struct AIUsageBarTests {
             ]
         ]
 
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try ChatGPTService.parseUsage(usage)
         }
     }
@@ -1000,11 +985,12 @@ struct AIUsageBarTests {
         let usage: [String: Any] = [
             "rate_limit": [
                 "primary_window": [
-                    "used_percent": "21",
+                    "used_percent": 21,
+                    "limit_window_seconds": 18_000,
                     "reset_at": 1_700_000_000
                 ],
                 "secondary_window": [
-                    "used_percent": "3",
+                    "used_percent": 3,
                     "reset_at": "1788317863",
                     "limit_window_seconds": 604_800,
                     "reset_after_seconds": 588_630
@@ -1071,7 +1057,7 @@ struct AIUsageBarTests {
         #expect(fullyUsedParsed.weeklyResetText == nil)
     }
 
-    @Test("ChatGPT weekly percentage clamps numeric strings and out-of-range values")
+    @Test("ChatGPT weekly percentage rejects numeric strings")
     func chatGPTWeeklyPercentageClampsValues() throws {
         let belowRange: [String: Any] = [
             "rate_limit": [
@@ -1086,8 +1072,8 @@ struct AIUsageBarTests {
             ]
         ]
 
-        #expect(try ChatGPTService.parseUsage(belowRange).weeklyRemainingPercent == 100)
-        #expect(try ChatGPTService.parseUsage(aboveRange).weeklyRemainingPercent == 0)
+        #expect(try ChatGPTService.parseUsage(belowRange).weeklyUnavailableReason == .malformed)
+        #expect(try ChatGPTService.parseUsage(aboveRange).weeklyUnavailableReason == .malformed)
     }
 
     @Test("ChatGPT weekly data is optional without breaking primary usage")
@@ -1395,31 +1381,6 @@ struct AIUsageBarTests {
         )
     }
 
-    @Test("Provider login navigation allows only supported HTTPS destinations")
-    func providerLoginNavigationUsesProviderAllowLists() {
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://chatgpt.com/auth/login"), for: .chatGPT))
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://auth.chatgpt.com/"), for: .chatGPT))
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://auth.openai.com/"), for: .chatGPT))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://login.openai.com.attacker.example/"), for: .chatGPT))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://unrelated.example/"), for: .chatGPT))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "http://chatgpt.com/"), for: .chatGPT))
-
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://claude.ai/login"), for: .claude))
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://auth.anthropic.com/"), for: .claude))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://claude.ai.attacker.example/"), for: .claude))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://unrelated.example/"), for: .claude))
-
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://grok.com/"), for: .grok))
-        #expect(ProviderNavigationPolicy.permits(URL(string: "https://accounts.grok.com/continue"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://accounts.grok.com/"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://other.grok.com/"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://x.ai/auth"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://x.com/"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://unrelated.example/"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "http://grok.com/"), for: .grok))
-        #expect(!ProviderNavigationPolicy.permits(URL(string: "https://user@grok.com/"), for: .grok))
-    }
-
     @Test("Grok login URL and display name are product-scoped")
     func grokLoginProviderUsesGrokDotCom() {
         #expect(WebLoginProvider.grok.displayName == "Grok")
@@ -1526,7 +1487,7 @@ struct AIUsageBarTests {
 
     @Test("Grok remaining percent never divides remainingQueries by totalTokens")
     func grokRateLimitsRejectsTokenOnlyDenominator() {
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try GrokService.parseRateLimits([
                 "remainingQueries": 25,
                 "totalTokens": 100,
@@ -1565,25 +1526,25 @@ struct AIUsageBarTests {
 
     @Test("Grok missing or zero denominator does not invent a percent")
     func grokRateLimitsRejectsMissingOrZeroDenominator() {
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try GrokService.parseRateLimits([
                 "remainingQueries": 140
             ])
         }
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try GrokService.parseRateLimits([
                 "remainingQueries": 140,
                 "totalQueries": 0,
                 "windowSizeSeconds": 7200
             ])
         }
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try GrokService.parseRateLimits([
                 "remainingQueries": 140,
                 "totalTokens": 100
             ])
         }
-        #expect(throws: AIUsageServiceError.self) {
+        #expect(throws: UsageReadError.self) {
             _ = try GrokService.parseRateLimits([:])
         }
     }
@@ -1979,25 +1940,6 @@ struct AIUsageBarTests {
         )
     }
 
-    @Test("Grok quota redirects stay on the original HTTPS origin")
-    func grokQuotaRedirectsStayOnOriginalOrigin() {
-        let origin = URL(string: "https://grok.com/rest/rate-limits")!
-        var sameOrigin = URLRequest(url: URL(string: "https://grok.com/rest/usage")!)
-        sameOrigin.setValue("sso=dummy-sso", forHTTPHeaderField: "Cookie")
-        let kept = GrokRedirectPolicy.requestAfterRedirect(sameOrigin, originalURL: origin)
-        #expect(kept?.value(forHTTPHeaderField: "Cookie") == "sso=dummy-sso")
-
-        for destination in [
-            "https://accounts.grok.com/continue",
-            "https://other.example/steal",
-            "https://x.ai/auth",
-            "http://grok.com/rest/usage"
-        ] {
-            let request = URLRequest(url: URL(string: destination)!)
-            #expect(GrokRedirectPolicy.requestAfterRedirect(request, originalURL: origin) == nil)
-        }
-    }
-
     @Test("Web session manager is isolated to the main actor")
     @MainActor
     func webSessionManagerIsIsolatedToTheMainActor() {
@@ -2020,26 +1962,16 @@ struct AIUsageBarTests {
         #expect(quota.remainingPercent == 37)
     }
 
-    @Test("T2 Grok weekly used clamps to 0...100")
+    @Test("T2 Grok weekly clamps out-of-range provider data")
     func grokWeeklyUsedClampsToClosedRange() throws {
-        #expect(GrokCreditsConfigDecoder.remainingPercent(usedRaw: -8) == 100)
-        #expect(GrokCreditsConfigDecoder.remainingPercent(usedRaw: 150) == 0)
-        let high = try GrokCreditsConfigDecoder.validatedWeekly(
-            usedRaw: 150,
-            periodType: 2,
-            periodEnd: Date(timeIntervalSince1970: 1_788_592_260),
-            now: Date(timeIntervalSince1970: 1_788_000_000)
-        )
-        #expect(high.usedPercent == 100)
-        #expect(high.remainingPercent == 0)
-        let low = try GrokCreditsConfigDecoder.validatedWeekly(
-            usedRaw: -4,
-            periodType: 2,
-            periodEnd: Date(timeIntervalSince1970: 1_788_592_260),
-            now: Date(timeIntervalSince1970: 1_788_000_000)
-        )
-        #expect(low.usedPercent == 0)
-        #expect(low.remainingPercent == 100)
+        for (used, remaining) in [(-4.0, 100), (150.0, 0)] {
+            let quota = try GrokCreditsConfigDecoder.validatedWeekly(
+                usedRaw: used, periodType: 2,
+                periodEnd: Date(timeIntervalSince1970: 1_788_592_260),
+                now: Date(timeIntervalSince1970: 1_788_000_000))
+            #expect(quota.remainingPercent == remaining)
+            #expect(quota.usedPercent == 100 - remaining)
+        }
     }
 
     @Test("T3 WEEKLY period with valid end is accepted")
@@ -2163,14 +2095,14 @@ struct AIUsageBarTests {
             isLoaded: true
         )
         let presentation = GrokCardPresentation.from(info)
-        #expect(presentation.showsSessionRow)
+        #expect(!presentation.showsSessionRow)
         #expect(presentation.showsWeeklyRow)
         #expect(presentation.weeklyPercent == nil)
-        #expect(presentation.displayedRowCount == 2)
+        #expect(presentation.displayedRowCount == 1)
     }
 
-    @Test("T9 valid Weekly shows alongside the short-window row")
-    func grokValidWeeklyShowsBothRows() {
+    @Test("T9 valid Weekly is the only displayed row")
+    func grokValidWeeklyShowsOnlyWeeklyRow() {
         let info = UsageInfo(
             sessionPercent: 99,
             weeklyPercent: 37,
@@ -2184,15 +2116,15 @@ struct AIUsageBarTests {
         )
         let presentation = GrokCardPresentation.from(info)
         #expect(presentation.showsWeeklyRow)
-        #expect(presentation.showsSessionRow)
-        #expect(presentation.displayedRowCount == 2)
+        #expect(!presentation.showsSessionRow)
+        #expect(presentation.displayedRowCount == 1)
         #expect(presentation.weeklyPercent == 37)
-        #expect(presentation.sessionPercent == 99)
-        #expect(presentation.sessionResetText == "short reset")
-        #expect(presentation.weeklyResetText == "weekly reset")
+        #expect(presentation.sessionPercent == nil)
+        #expect(presentation.sessionResetText == nil)
+        #expect(presentation.weeklyResetText == L10n.resetsAbsolute(info.weeklyResetText))
     }
 
-    @Test("T10 no Weekly keeps short quota and exposes the unavailable Weekly row")
+    @Test("T10 no Weekly exposes only the unavailable Weekly row")
     func grokWithoutWeeklyShowsUnavailableWeeklyRow() {
         let info = UsageInfo(
             sessionPercent: 97,
@@ -2203,30 +2135,31 @@ struct AIUsageBarTests {
             isLoaded: true
         )
         let presentation = GrokCardPresentation.from(info)
-        #expect(presentation.showsSessionRow)
+        #expect(!presentation.showsSessionRow)
         #expect(presentation.showsWeeklyRow)
         #expect(presentation.weeklyPercent == nil)
-        #expect(presentation.displayedRowCount == 2)
-        #expect(presentation.sessionPercent == 97)
+        #expect(presentation.displayedRowCount == 1)
+        #expect(presentation.sessionPercent == nil)
     }
 
-    @Test("T11 valid Weekly keeps both bars and their own resets")
-    func grokValidWeeklyKeepsBothResets() {
+    @Test("T11 valid Weekly displays only its own reset")
+    func grokValidWeeklyKeepsWeeklyReset() {
         let info = UsageInfo(
             sessionPercent: 100,
             weeklyPercent: 37,
             weeklyAvailable: true,
+            weeklyResetText: "9 月 5 日 下午 3:11",
             sessionResetText: "short reset",
             weeklyRelativeResetText: "weekly reset",
             sessionWindowSeconds: 7200,
             isLoaded: true
         )
         let presentation = GrokCardPresentation.from(info)
-        #expect(presentation.showsSessionRow)
+        #expect(!presentation.showsSessionRow)
         #expect(presentation.showsWeeklyRow)
-        #expect(presentation.sessionPercent == 100)
-        #expect(presentation.sessionResetText == "short reset")
-        #expect(presentation.weeklyResetText == "weekly reset")
+        #expect(presentation.sessionPercent == nil)
+        #expect(presentation.sessionResetText == nil)
+        #expect(presentation.weeklyResetText == L10n.resetsAbsolute(info.weeklyResetText))
         #expect(info.sessionPercent == 100)
     }
 
@@ -2261,8 +2194,8 @@ struct AIUsageBarTests {
         #expect(!info.primaryResetText.contains("2 天後"))
     }
 
-    @Test("T13 notification uses short-window remaining when Weekly is absent")
-    func grokNotificationUsesShortWindowWhenFallback() {
+    @Test("T13 notification skips Grok when Weekly is absent")
+    func grokNotificationSkipsUnavailableWeekly() {
         let info = UsageInfo(
             sessionPercent: 18,
             weeklyPercent: 0,
@@ -2270,8 +2203,8 @@ struct AIUsageBarTests {
             resetText: "重置於 20 小時後",
             isLoaded: true
         )
-        #expect(info.primaryRemainingPercent == 18)
-        #expect(info.primaryResetText == "重置於 20 小時後")
+        #expect(info.primaryRemainingPercent == -1)
+        #expect(info.grokRemainingPercent == nil)
         var state = UsageNotificationState()
         _ = state.shouldNotify(
             for: .grok,
@@ -2285,7 +2218,7 @@ struct AIUsageBarTests {
             isLoaded: true,
             hasError: false
         )
-        #expect(notifiedOnShortWindowFallback)
+        #expect(!notifiedOnShortWindowFallback)
     }
 
     @Test("T16 production Grok UI has no weeklyRPC probe diagnostic")
@@ -2387,8 +2320,8 @@ struct AIUsageBarTests {
         #expect(quota == nil)
     }
 
-    @Test("Failed refresh after valid Weekly keeps panel menu and notification primary aligned")
-    func grokStaleWeeklyRefreshFailureKeepsPrimaryQuotaConsistent() throws {
+    @Test("Failed refresh keeps marked weekly card only")
+    func grokFailureHidesMenuAndNotificationQuota() throws {
         let loaded = UsageInfo(
             sessionPercent: 99,
             weeklyPercent: 37,
@@ -2406,21 +2339,20 @@ struct AIUsageBarTests {
         )
         let info = try #require(failed)
         let presentation = GrokCardPresentation.from(info)
-        let menuBarPrimary = info.primaryRemainingPercent
+        let menuBarPrimary = info.menuBarRemainingPercent(for: .grok)
         let notificationPrimary = info.primaryRemainingPercent
 
         #expect(info.weeklyAvailable)
         #expect(info.errorMessage != nil)
         #expect(presentation.showsWeeklyRow)
-        #expect(presentation.showsSessionRow)
-        #expect(presentation.displayedRowCount == 2)
+        #expect(!presentation.showsSessionRow)
+        #expect(presentation.displayedRowCount == 1)
         #expect(presentation.weeklyPercent == 37)
-        #expect(presentation.sessionPercent == 99)
-        #expect(presentation.sessionResetText == "short reset")
-        #expect(presentation.weeklyResetText == "weekly reset")
-        #expect(menuBarPrimary == 37)
-        #expect(notificationPrimary == 37)
-        #expect(presentation.weeklyPercent == menuBarPrimary)
+        #expect(presentation.sessionPercent == nil)
+        #expect(presentation.sessionResetText == nil)
+        #expect(presentation.weeklyResetText == L10n.resetsAbsolute(info.weeklyResetText))
+        #expect(menuBarPrimary == nil)
+        #expect(notificationPrimary == -1)
     }
 
     @Test("Logout generation rejects in-flight Grok HTTP completion")

@@ -10,7 +10,7 @@ import CoreGraphics
 import Foundation
 
 struct UsageInfo {
-    var sessionPercent: Int = 0
+    var sessionPercent: Int? = 0
     var weeklyPercent: Int = 0
     var weeklyAvailable: Bool = false
     var weeklyUnavailable: Bool = false
@@ -25,10 +25,47 @@ struct UsageInfo {
     var errorMessage: String?
     var isStale: Bool = false
     var observedAt: Date?
-    var organizationDiagnostic: String? = nil
+    var weeklyUnavailableReason: UsageUnavailableReason? = nil
+    var unavailableReason: UsageUnavailableReason? = nil
+
+    var sessionResetAt: Date?
+    var weeklyResetAt: Date?
+
+    // An elapsed session is still the selected meter. Only a missing session
+    // selects weekly, so crossing a reset cannot silently switch the menu bar.
+    var usesWeeklyOnly: Bool { sessionPercent == nil && sessionResetAt == nil }
+
+    func current(at now: Date = Date()) -> UsageInfo {
+        var result = self
+        if let sessionResetAt, sessionResetAt <= now {
+            result.sessionPercent = nil
+            result.resetText = ""
+            result.sessionResetText = nil
+        }
+        if let weeklyResetAt, weeklyResetAt <= now {
+            result.weeklyAvailable = false
+            result.weeklyUnavailable = true
+            result.weeklyResetText = ""
+            result.weeklyRelativeResetText = nil
+        }
+        return result
+    }
 
     var primaryRemainingPercent: Int {
-        weeklyAvailable ? weeklyPercent : sessionPercent
+        menuBarRemainingPercent(for: .grok) ?? -1
+    }
+
+    var grokRemainingPercent: Int? {
+        guard isLoaded, weeklyAvailable, !weeklyUnavailable,
+              (0...100).contains(weeklyPercent) else { return nil }
+        return weeklyPercent
+    }
+
+    func menuBarRemainingPercent(for provider: UsageProvider, now: Date = Date()) -> Int? {
+        guard isLoaded, errorMessage == nil, !isStale else { return nil }
+        let info = current(at: now)
+        let percent = provider == .grok || usesWeeklyOnly ? info.grokRemainingPercent : info.sessionPercent
+        return percent.map { min(max($0, 0), 100) }
     }
 
     var primaryResetText: String {
@@ -38,6 +75,14 @@ struct UsageInfo {
                 : L10n.resetsAbsolute(weeklyResetText)
         }
         return resetText
+    }
+
+    // Card-only formatting keeps menu-bar and notification reset behavior unchanged.
+    var cardResetText: String {
+        ServiceSupport.combinedResetText(
+            session: resetText,
+            weekly: weeklyAvailable && !weeklyUnavailable ? weeklyResetText : ""
+        )
     }
 
     var staleCaption: String? {
@@ -63,20 +108,7 @@ enum ProviderFreshnessPresentation {
         }
         return info.isStale
             ? L10n.providerDataStale(relative)
-            : L10n.providerUpdated(relative)
-    }
-}
-
-enum ClaudeOrganizationPresentation {
-    static func diagnostic(organizationID: String?, name: String?) -> String? {
-        guard let organizationID = ClaudeOrganization.normalizedID(organizationID) else { return nil }
-        let suffix = String(organizationID.suffix(4))
-        guard !suffix.isEmpty else { return nil }
-        let safeName = ClaudeOrganization.sanitizedName(name)
-        if let safeName {
-            return L10n.claudeOrganizationNamed(safeName, suffix)
-        }
-        return L10n.claudeOrganizationID(suffix)
+            : nil
     }
 }
 
@@ -87,38 +119,80 @@ struct GrokCardPresentation: Equatable {
     var weeklyPercent: Int?
     var sessionResetText: String?
     var weeklyResetText: String?
+    var weeklyUnavailableText: String?
 
     var displayedRowCount: Int {
         (showsSessionRow ? 1 : 0) + (showsWeeklyRow ? 1 : 0)
     }
 
-    static func from(_ info: UsageInfo) -> GrokCardPresentation {
-        // Keep each Grok horizon tied to its own retained value and reset,
-        // including after a failed refresh preserves last-good usage.
-        guard info.isLoaded else {
-            return GrokCardPresentation(
-                showsSessionRow: true,
-                showsWeeklyRow: false,
+    static func from(_ info: UsageInfo, now: Date = Date()) -> GrokCardPresentation {
+        let info = info.current(at: now)
+        // Short-window fields remain available internally but are never displayed.
+        let weeklyAvailable = info.grokRemainingPercent != nil
+        let reason = info.weeklyUnavailableReason ?? info.unavailableReason ?? .absent
+        return GrokCardPresentation(
+            showsSessionRow: false,
+            showsWeeklyRow: true,
+            sessionPercent: nil,
+            weeklyPercent: weeklyAvailable ? info.weeklyPercent : nil,
+            sessionResetText: nil,
+            weeklyResetText: weeklyAvailable && !info.weeklyResetText.isEmpty
+                ? L10n.resetsAbsolute(info.weeklyResetText)
+                : nil,
+            weeklyUnavailableText: weeklyAvailable ? nil
+                : L10n.windowDataUnavailable + " · " + reason.localizedDescription
+        )
+    }
+}
+
+struct AntigravityCardPresentation: Equatable {
+    var showsMeters: Bool
+    var stateText: String?
+    var sessionPercent: Int?
+    var weeklyPercent: Int?
+    var weeklyUnavailableText: String?
+    var resetText: String
+    var footnotes: [String]
+
+    static func from(_ info: UsageInfo, now: Date = Date()) -> AntigravityCardPresentation {
+        let current = info.current(at: now)
+        if let error = current.errorMessage {
+            return AntigravityCardPresentation(
+                showsMeters: false,
+                stateText: error,
                 sessionPercent: nil,
                 weeklyPercent: nil,
-                sessionResetText: nil,
-                weeklyResetText: nil
+                weeklyUnavailableText: nil,
+                resetText: "",
+                footnotes: [current.providerFreshnessCaption(now: now)].compactMap { $0 }
             )
         }
-
-        return GrokCardPresentation(
-            showsSessionRow: true,
-            showsWeeklyRow: info.weeklyAvailable || info.weeklyUnavailable,
-            sessionPercent: info.sessionPercent,
-            weeklyPercent: info.weeklyAvailable ? info.weeklyPercent : nil,
-            sessionResetText: info.sessionResetText ?? (info.weeklyAvailable ? nil : info.resetText),
-            weeklyResetText: info.weeklyRelativeResetText ?? (
-                info.weeklyAvailable
-                    ? (info.resetText.isEmpty
-                        ? (info.weeklyResetText.isEmpty ? nil : L10n.resetsAbsolute(info.weeklyResetText))
-                        : info.resetText)
-                    : nil
+        guard current.isLoaded else {
+            return AntigravityCardPresentation(
+                showsMeters: true,
+                stateText: nil,
+                sessionPercent: nil,
+                weeklyPercent: nil,
+                weeklyUnavailableText: nil,
+                resetText: "",
+                footnotes: [L10n.updating]
             )
+        }
+        let weeklyRow = OptionalMeterRowBinding(
+            isSupported: current.weeklyAvailable || current.weeklyUnavailable,
+            info: current,
+            unavailableText: L10n.windowDataUnavailable
+                + (current.weeklyUnavailableReason.map { " · " + $0.localizedDescription } ?? ""),
+            resetText: nil
+        )
+        return AntigravityCardPresentation(
+            showsMeters: true,
+            stateText: nil,
+            sessionPercent: current.sessionPercent,
+            weeklyPercent: weeklyRow.percent,
+            weeklyUnavailableText: weeklyRow.unavailableText,
+            resetText: current.cardResetText,
+            footnotes: [current.providerFreshnessCaption(now: now)].compactMap { $0 }
         )
     }
 }
@@ -127,32 +201,38 @@ enum UsageProvider: Hashable {
     case chatGPT
     case claude
     case grok
+    case antigravity
 }
 
 struct ProviderVisibilityPolicy {
     let isChatGPTAuthenticated: Bool
     let isClaudeAuthenticated: Bool
     let isGrokAuthenticated: Bool
+    let isAntigravityEnabled: Bool
 
     init(
         isChatGPTAuthenticated: Bool,
         isClaudeAuthenticated: Bool,
-        isGrokAuthenticated: Bool = false
+        isGrokAuthenticated: Bool = false,
+        isAntigravityEnabled: Bool = false
     ) {
         self.isChatGPTAuthenticated = isChatGPTAuthenticated
         self.isClaudeAuthenticated = isClaudeAuthenticated
         self.isGrokAuthenticated = isGrokAuthenticated
+        self.isAntigravityEnabled = isAntigravityEnabled
     }
 
     init(
         chatGPTSessionToken: String,
         claudeSessionKey: String,
-        grokSessionToken: String = ""
+        grokSessionToken: String = "",
+        isAntigravityEnabled: Bool = false
     ) {
         self.init(
             isChatGPTAuthenticated: !chatGPTSessionToken.isEmpty,
             isClaudeAuthenticated: !claudeSessionKey.isEmpty,
-            isGrokAuthenticated: !grokSessionToken.isEmpty
+            isGrokAuthenticated: !grokSessionToken.isEmpty,
+            isAntigravityEnabled: isAntigravityEnabled
         )
     }
 
@@ -169,6 +249,10 @@ struct ProviderVisibilityPolicy {
 
         if isGrokAuthenticated {
             providers.append(.grok)
+        }
+
+        if isAntigravityEnabled {
+            providers.append(.antigravity)
         }
 
         return providers
@@ -188,8 +272,10 @@ struct ProviderVisibilityPolicy {
             return L10n.remainingUsageOne(names[0])
         case 2:
             return L10n.remainingUsageTwo(names[0], names[1])
-        default:
+        case 3:
             return L10n.remainingUsageThree(names[0], names[1], names[2])
+        default:
+            return L10n.remainingUsageFour(names[0], names[1], names[2], names[3])
         }
     }
 
@@ -207,6 +293,8 @@ extension UsageProvider {
             return "Claude"
         case .grok:
             return "Grok"
+        case .antigravity:
+            return "Antigravity"
         }
     }
 }
@@ -215,9 +303,10 @@ enum UsageRefreshStatePolicy {
     static func shouldUpdateLastUpdated(
         claudeSucceeded: Bool,
         chatGPTSucceeded: Bool,
-        grokSucceeded: Bool = false
+        grokSucceeded: Bool = false,
+        antigravitySucceeded: Bool = false
     ) -> Bool {
-        claudeSucceeded || chatGPTSucceeded || grokSucceeded
+        claudeSucceeded || chatGPTSucceeded || grokSucceeded || antigravitySucceeded
     }
 
     static func shouldClearStatusMessage(
@@ -240,11 +329,12 @@ enum UsageRefreshStatePolicy {
             : error.localizedDescription
 
         guard current.isLoaded else {
-            return UsageInfo(errorMessage: message)
+            return UsageInfo(errorMessage: message, unavailableReason: .forError(error))
         }
 
         var preserved = current
         preserved.errorMessage = message
+        preserved.unavailableReason = .forError(error)
         if let observedAt = current.observedAt,
            now.timeIntervalSince(observedAt) >= UsageValidityPolicy.freshnessTTL {
             preserved.isStale = true
@@ -260,6 +350,10 @@ enum UsageRefreshStatePolicy {
 
 enum MenuBarStatusLayout {
     static func imageSize(providerCount: Int) -> (width: CGFloat, height: CGFloat) {
+        if providerCount >= 4 {
+            return (24, 18)
+        }
+
         if providerCount >= 3 {
             return (24, 16)
         }

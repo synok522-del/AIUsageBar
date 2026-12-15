@@ -3,6 +3,100 @@ import Testing
 @testable import AIUsageBar
 
 struct LocalizationTests {
+    @Test func unavailableDataTextHasNoWindowWording() throws {
+        let catalog = try CatalogFile.load()
+        let entry = try #require(catalog.strings["meter.windowDataUnavailable"])
+        #expect(entry.en == "Data unavailable")
+        #expect(entry.zhHant == "目前無法取得資料")
+        for text in [try #require(entry.en), try #require(entry.zhHant), L10n.windowDataUnavailable] {
+            #expect(!text.lowercased().contains("window"))
+            #expect(!text.contains("窗口"))
+        }
+    }
+
+    @Test("Freshness relative times stay in the past in English and Traditional Chinese")
+    func freshnessRelativeTimesNeverUseFutureWording() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let catalog = try CatalogFile.load()
+        for (identifier, immediate, oneMinute, fiveMinutes, twoHours, templates) in [
+            ("en", "just now", "1 minute ago", "5 minutes ago", "2 hours ago", [
+                "Refresh failed · data last updated %@",
+                "Refresh failed · stale data, last updated %@",
+                "Stale data · last updated %@",
+                "Last updated %@"
+            ]),
+            ("zh-Hant", "剛剛", "1分鐘前", "5分鐘前", "2小時前", [
+                "更新失敗 · 資料上次更新：%@",
+                "更新失敗 · 資料已過期，上次更新：%@",
+                "資料已過期 · 上次更新：%@",
+                "上次更新：%@"
+            ])
+        ] {
+            let locale = Locale(identifier: identifier)
+            let keys = [
+                "status.providerRefreshFailed", "status.providerRefreshFailedStale",
+                "status.providerDataStale", "status.lastUpdated"
+            ]
+            for age: TimeInterval in [-2, 0, 30, 59, 60, 300, 7_200] {
+                let relative = StaleUsagePresentation.relative(
+                    asOf: now.addingTimeInterval(-age), now: now, locale: locale
+                )
+                let expectedRelative = age < 60 ? immediate
+                    : age == 60 ? oneMinute : age == 300 ? fiveMinutes : twoHours
+                #expect(relative == expectedRelative)
+                for (key, expectedTemplate) in zip(keys, templates) {
+                    let entry = try #require(catalog.strings[key])
+                    let template = try #require(identifier == "en" ? entry.en : entry.zhHant)
+                    let caption = String(format: template, locale: locale, relative)
+                    #expect(caption == expectedTemplate.replacingOccurrences(of: "%@", with: expectedRelative))
+                    for forbidden in ["from now", " in ", "後", "現在"] {
+                        #expect(!caption.contains(forbidden))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("All displayed meter labels use short wording in both supported languages")
+    func meterLabelsAreUniformAcrossProvidersAndLocales() throws {
+        let catalog = try CatalogFile.load()
+        let rows: [(UsageWindowLabel, String)] = [
+            (.primaryWindow, "meter.fiveHours"), (.secondaryWindow, "meter.weekly"),
+            (.fiveHourWindow, "meter.fiveHours"), (.sevenDayWindow, "meter.weekly"),
+            (.weeklyWindow, "meter.weekly")
+        ]
+        for (label, key) in rows {
+            #expect(L10n.windowLabel(label) == (key == "meter.fiveHours" ? L10n.fiveHours : L10n.weekly))
+            let entry = try #require(catalog.strings[key])
+            #expect(entry.en == (key == "meter.fiveHours" ? "5 hours" : "Weekly"))
+            #expect(entry.zhHant == (key == "meter.fiveHours" ? "5小時" : "每週"))
+            for text in [try #require(entry.en), try #require(entry.zhHant), L10n.windowLabel(label)] {
+                #expect(!text.lowercased().contains("window"))
+                #expect(!text.contains("窗口"))
+            }
+        }
+    }
+
+    @Test("Weekly absolute reset template has date and time without relative wording in both languages")
+    func weeklyAbsoluteResetTemplateForBothLanguages() throws {
+        let catalog = try CatalogFile.load()
+        let entry = try #require(catalog.strings["reset.absolute"])
+        for (identifier, template, expectedTemplate) in [
+            ("en", try #require(entry.en), "Resets %@"),
+            ("zh-Hant", try #require(entry.zhHant), "重置於 %@")
+        ] {
+            #expect(template == expectedTemplate)
+            let locale = Locale(identifier: identifier)
+            let absolute = ServiceSupport.absoluteResetText(NSNumber(value: 1_792_890_000),
+                locale: locale, timeZone: TimeZone(secondsFromGMT: 0)!)
+            let grokLine = String(format: template, locale: locale, absolute)
+            #expect(grokLine == expectedTemplate.replacingOccurrences(of: "%@", with: absolute))
+            #expect(!grokLine.contains("後"))
+            #expect(!grokLine.contains("in "))
+            #expect(absolute.contains(":"))
+        }
+    }
+
     @Test("String catalog exists with English source and Traditional Chinese")
     func catalogDeclaresEnglishSourceAndTraditionalChinese() throws {
         let catalog = try CatalogFile.load()
@@ -35,10 +129,6 @@ struct LocalizationTests {
             "settings.updater.failed",
             "meter.fiveHours",
             "meter.weekly",
-            "meter.primaryWindow",
-            "meter.secondaryWindow",
-            "meter.fiveHourWindow",
-            "meter.sevenDayWindow",
             "meter.windowDataUnavailable",
             "action.signIn",
             "action.signInAgain",

@@ -33,6 +33,7 @@ final class WindowCoordinator: NSObject, ObservableObject, NSWindowDelegate {
             isClaudeLoggedIn: !viewModel.claudeSessionKey.isEmpty,
             isChatGPTLoggedIn: !viewModel.chatGPTSessionToken.isEmpty,
             isGrokLoggedIn: !viewModel.grokSessionToken.isEmpty,
+            isAntigravityEnabled: viewModel.antigravityEnabled,
             isSuppressedForCurrentSession: welcomeSuppressedForCurrentSession
         )
 

@@ -53,7 +53,8 @@ struct MenuBarStatusView: View {
         ProviderVisibilityPolicy(
             chatGPTSessionToken: viewModel.chatGPTSessionToken,
             claudeSessionKey: viewModel.claudeSessionKey,
-            grokSessionToken: viewModel.grokSessionToken
+            grokSessionToken: viewModel.grokSessionToken,
+            isAntigravityEnabled: viewModel.antigravityEnabled
         )
     }
 
@@ -154,6 +155,8 @@ struct MenuBarStatusView: View {
             return viewModel.claude
         case .grok:
             return viewModel.grok
+        case .antigravity:
+            return viewModel.antigravity
         }
     }
 
@@ -179,7 +182,7 @@ struct MenuBarStatusView: View {
             yRadius: barHeight / 2
         ).fill()
 
-        guard info.isLoaded else {
+        guard let percent else {
             return
         }
 
@@ -206,6 +209,8 @@ struct MenuBarStatusView: View {
             accessibilityBar(label: "Claude", info: viewModel.claude, provider: .claude)
         case .grok:
             accessibilityBar(label: "Grok", info: viewModel.grok, provider: .grok)
+        case .antigravity:
+            accessibilityBar(label: "Antigravity", info: viewModel.antigravity, provider: .antigravity)
         }
     }
 
@@ -217,7 +222,6 @@ struct MenuBarStatusView: View {
         let barHeight = MenuBarStatusLayout.barHeight(
             providerCount: providerVisibility.visibleProviders.count
         )
-        let percent = menuBarPercent(provider: provider, info: info)
 
         return Rectangle()
             .fill(.clear)
@@ -225,14 +229,19 @@ struct MenuBarStatusView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L10n.remainingUsageA11y(label))
             .accessibilityValue(
-                info.isLoaded
-                ? "\(percent)%"
-                : L10n.notLoaded
+                Self.accessibilityValue(for: provider, info: info)
             )
     }
 
-    private func menuBarPercent(provider: UsageProvider, info: UsageInfo) -> Int {
-        let raw = provider == .grok ? info.primaryRemainingPercent : info.sessionPercent
-        return min(max(raw, 0), 100)
+    static func accessibilityValue(
+        for provider: UsageProvider,
+        info: UsageInfo,
+        now: Date = Date()
+    ) -> String {
+        info.menuBarRemainingPercent(for: provider, now: now).map { "\($0)%" } ?? L10n.notLoaded
+    }
+
+    private func menuBarPercent(provider: UsageProvider, info: UsageInfo) -> Int? {
+        info.menuBarRemainingPercent(for: provider)
     }
 }

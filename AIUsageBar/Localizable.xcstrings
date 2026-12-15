@@ -1,6 +1,60 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "meter.reason.absent": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Data missing"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "資料缺失"}}}},
+    "meter.reason.malformed": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unexpected data"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "資料格式異常"}}}},
+    "meter.reason.fetchFailed": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fetch failed"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "讀取失敗"}}}},
+    "antigravity.cliNotFound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install the Antigravity CLI"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先安裝 Antigravity CLI"
+          }
+        }
+      }
+    },
+    "antigravity.signInRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to the Antigravity CLI"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 Antigravity CLI 登入"
+          }
+        }
+      }
+    },
+    "settings.antigravityHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Gemini usage from the Antigravity CLI"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透過 Antigravity CLI 顯示 Gemini 用量"
+          }
+        }
+      }
+    },
     "settings.title": {
       "extractionState": "manual",
       "localizations": {
@@ -200,7 +254,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "5 小時"
+            "value": "5小時"
           }
         }
       }
@@ -222,39 +276,11 @@
         }
       }
     },
-    "meter.primaryWindow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Primary window" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "主要窗口" } }
-      }
-    },
-    "meter.secondaryWindow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Secondary window" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "次要窗口" } }
-      }
-    },
-    "meter.fiveHourWindow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "5-hour window" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "5 小時窗口" } }
-      }
-    },
-    "meter.sevenDayWindow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "7-day window" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "7 天窗口" } }
-      }
-    },
     "meter.windowDataUnavailable": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Window data unavailable" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "目前無法取得窗口資料" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Data unavailable" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "目前無法取得資料" } }
       }
     },
     "status.notSignedIn": {
@@ -422,24 +448,24 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "上次更新 %@"
+            "value": "上次更新：%@"
           }
         }
       }
     },
-    "status.providerUpdated": {
+    "status.justNow": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Updated %@"
+            "value": "just now"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已更新 %@"
+            "value": "剛剛"
           }
         }
       }
@@ -456,7 +482,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "資料已過期 · 上次更新 %@"
+            "value": "資料已過期 · 上次更新：%@"
           }
         }
       }
@@ -467,13 +493,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh failed · showing data from %@"
+            "value": "Refresh failed · data last updated %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新失敗 · 顯示 %@ 的資料"
+            "value": "更新失敗 · 資料上次更新：%@"
           }
         }
       }
@@ -484,47 +510,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh failed · showing stale data from %@"
+            "value": "Refresh failed · stale data, last updated %@"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新失敗 · 顯示 %@ 的過期資料"
-          }
-        }
-      }
-    },
-    "status.claudeOrganizationNamed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Organization: %@ · ID …%@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "組織：%@ · ID …%@"
-          }
-        }
-      }
-    },
-    "status.claudeOrganizationID": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Organization ID ends in %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "組織 ID 結尾為 %@"
+            "value": "更新失敗 · 資料已過期，上次更新：%@"
           }
         }
       }
@@ -1171,6 +1163,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@、%@ 與 %@ 剩餘用量"
+          }
+        }
+      }
+    },
+    "menubar.remaining.four": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, %@, %@, and %@ remaining"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@、%@、%@ 與 %@ 剩餘用量"
           }
         }
       }

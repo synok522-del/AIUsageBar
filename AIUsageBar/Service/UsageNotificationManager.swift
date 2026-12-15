@@ -18,6 +18,18 @@ enum UsageNotificationProvider: String, Hashable, Sendable {
     case chatGPT
     case claude
     case grok
+    case antigravity
+
+    func title(weekly: Bool) -> String {
+        switch self {
+        case .antigravity:
+            return L10n.lowUsageTitle(displayName + " · " + (weekly ? L10n.weekly : L10n.fiveHours))
+        case .grok:
+            return L10n.lowUsageTitle(displayName)
+        case .chatGPT, .claude:
+            return L10n.lowUsageTitle(weekly ? displayName + " · " + L10n.weekly : displayName)
+        }
+    }
 
     var displayName: String {
         switch self {
@@ -27,6 +39,8 @@ enum UsageNotificationProvider: String, Hashable, Sendable {
             "Claude"
         case .grok:
             "Grok"
+        case .antigravity:
+            "Antigravity"
         }
     }
 }
@@ -34,6 +48,7 @@ enum UsageNotificationProvider: String, Hashable, Sendable {
 private struct UsageNotificationPayload: Sendable {
     let provider: UsageNotificationProvider
     let remainingPercent: Int
+    let weekly: Bool
     let resetText: String
     let generation: UInt
     let createdAt: Date
@@ -165,6 +180,8 @@ final class UsageNotificationManager {
             return .claude
         case .grok:
             return .grok
+        case .antigravity:
+            return .antigravity
         }
     }
 
@@ -260,6 +277,7 @@ final class UsageNotificationManager {
         claude: UsageInfo,
         chatGPT: UsageInfo,
         grok: UsageInfo,
+        antigravity: UsageInfo = UsageInfo(),
         snapshots: [UsageProviderID: UsageSnapshot]? = nil
     ) {
         let notificationsEnabled = notificationsAreEnabled
@@ -272,7 +290,16 @@ final class UsageNotificationManager {
             snapshot: UsageSnapshot?
         ) {
             let snapshotValid = snapshots.map { _ in prepare(provider, snapshot: snapshot, now: now) } ?? true
-            guard notificationsEnabled, snapshotValid else { return }
+            guard notificationsEnabled, snapshotValid, info.errorMessage == nil, info.isLoaded else {
+                generations[provider, default: 0] += 1
+                return
+            }
+            let weekly = provider == .grok || info.usesWeeklyOnly
+            let resetAt = weekly ? info.weeklyResetAt : info.sessionResetAt
+            guard resetAt.map({ $0 > now }) ?? true else {
+                generations[provider, default: 0] += 1
+                return
+            }
 
             let remaining: Int?
             let identity: UsageCacheIdentity
@@ -280,12 +307,16 @@ final class UsageNotificationManager {
                 remaining = snapshot.displayedPrimaryMeter?.remainingPercent
                 identity = displayed
             } else if snapshots == nil {
-                remaining = provider == .grok ? info.primaryRemainingPercent : info.sessionPercent
+                remaining = weekly ? info.grokRemainingPercent : info.sessionPercent
                 identity = sampleIdentity(for: provider)
             } else {
                 return
             }
 
+            guard let remaining else {
+                generations[provider, default: 0] += 1
+                return
+            }
             guard identityState.shouldNotify(
                 identity: identity,
                 remainingPercent: remaining,
@@ -296,12 +327,21 @@ final class UsageNotificationManager {
             }
 
             lastMeters[provider] = identity.meterId
-            payloads.append(makePayload(for: provider, info: info))
+            payloads.append(UsageNotificationPayload(
+                provider: provider,
+                remainingPercent: remaining,
+                weekly: weekly,
+                resetText: weekly ? info.primaryResetText : info.resetText,
+                generation: generations[provider, default: 0],
+                createdAt: now,
+                resetAt: scopes[provider]?.resetAt ?? resetAt
+            ))
         }
 
         consider(.claude, info: claude, snapshot: snapshots?[.claude])
         consider(.chatGPT, info: chatGPT, snapshot: snapshots?[.chatGPT])
         consider(.grok, info: grok, snapshot: snapshots?[.grok])
+        consider(.antigravity, info: antigravity, snapshot: snapshots?[.antigravity])
         requestAuthorizationIfNeeded(for: payloads)
     }
 
@@ -315,38 +355,12 @@ final class UsageNotificationManager {
         return defaults.bool(forKey: UsageNotificationSettings.isEnabledKey)
     }
 
-    private func makePayload(
-        for provider: UsageNotificationProvider,
-        info: UsageInfo
-    ) -> UsageNotificationPayload {
-        switch provider {
-        case .grok:
-            return UsageNotificationPayload(
-                provider: provider,
-                remainingPercent: info.primaryRemainingPercent,
-                resetText: info.primaryResetText,
-                generation: generations[provider, default: 0],
-                createdAt: Date(),
-                resetAt: scopes[provider]?.resetAt
-            )
-        case .chatGPT, .claude:
-            return UsageNotificationPayload(
-                provider: provider,
-                remainingPercent: info.sessionPercent,
-                resetText: info.resetText,
-                generation: generations[provider, default: 0],
-                createdAt: Date(),
-                resetAt: scopes[provider]?.resetAt
-            )
-        }
-    }
-
     private func makeRequest(
         for payload: UsageNotificationPayload
     ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
 
-        content.title = L10n.lowUsageTitle(payload.provider.displayName)
+        content.title = payload.provider.title(weekly: payload.weekly)
 
         if payload.resetText.isEmpty {
             content.body = L10n.lowUsageBody(payload.remainingPercent)

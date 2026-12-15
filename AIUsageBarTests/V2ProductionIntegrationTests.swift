@@ -3,9 +3,9 @@ import Testing
 @testable import AIUsageBar
 
 struct V2ProductionIntegrationTests {
-    @Test("Claude organization identity reaches the provider diagnostic")
+    @Test("Claude organization identity is excluded from display state")
     @MainActor
-    func claudeOrganizationIdentityPropagatesToProviderState() async {
+    func claudeOrganizationIdentityDoesNotPropagateToDisplayState() async {
         let claude = ControllableClaudeUsageService()
         let model = makeModel(
             chatGPT: ImmediateChatGPTUsageService(),
@@ -26,8 +26,10 @@ struct V2ProductionIntegrationTests {
         await model.refreshAll()
         await waitUntilRefreshIdle(model)
 
-        #expect(model.claude.organizationDiagnostic == L10n.claudeOrganizationNamed("Studio", "1234"))
-        #expect(model.claude.organizationDiagnostic?.contains("org-abcdef1234") == false)
+        #expect(model.claude.sessionPercent == 70)
+        #expect(model.claude.weeklyPercent == 45)
+        let fields = Mirror(reflecting: model.claude).children.compactMap(\.label)
+        #expect(!fields.contains(where: { $0.lowercased().contains("organization") }))
     }
 
     @Test("Production refresh invokes V2 and commits ChatGPT Claude Grok snapshots")
@@ -83,10 +85,13 @@ struct V2ProductionIntegrationTests {
         #expect(model.claude.weeklyPercent == 20)
         #expect(model.grok.sessionPercent == 40)
         #expect(model.grok.weeklyPercent == 12)
+        #expect(model.grok.menuBarRemainingPercent(for: .grok) == 12)
+        #expect(MenuBarStatusView.accessibilityValue(for: .grok, info: model.grok) == "12%")
         #expect(model.grok.weeklyUnavailable == false)
         #expect(model.grok.sessionResetText == "s")
         #expect(model.grok.weeklyRelativeResetText == "r")
-        #expect(GrokCardPresentation.from(model.grok).displayedRowCount == 2)
+        #expect(GrokCardPresentation.from(model.grok).displayedRowCount == 1)
+        #expect(GrokCardPresentation.from(model.grok).weeklyResetText == L10n.resetsAbsolute(model.grok.weeklyResetText))
         #expect(chatGPT.cookieHeaders.count == 1)
         #expect(claude.sessionKeys.count == 1)
         #expect(grok.cookieHeaders.count == 1)
@@ -529,6 +534,9 @@ struct V2ProductionIntegrationTests {
 
         #expect(model.chatGPT.isLoaded)
         #expect(model.chatGPT.sessionPercent == 55)
+        #expect(model.chatGPT.weeklyUnavailable)
+        #expect(!model.chatGPT.weeklyAvailable)
+        #expect(model.chatGPT.weeklyResetText.isEmpty)
         #expect(model.v2Snapshot(for: .chatGPT)?.validity(
             now: Date(),
             expectedAccountKey: UsageIdentity.accountKey(from: "chatgpt-token")
@@ -586,9 +594,9 @@ struct V2ProductionIntegrationTests {
         #expect(model.v2Snapshot(for: .chatGPT)?.displayedPrimaryMeter?.resetAt == newReset)
     }
 
-    @Test("A failed reset refresh preserves last known data without auth latching")
+    @Test("A failed reset refresh masks the elapsed percentage without auth latching")
     @MainActor
-    func failedResetRefreshPreservesDataWithoutAuthLatch() async {
+    func failedResetRefreshMasksDataWithoutAuthLatch() async {
         let chatGPT = ControllableChatGPTUsageService()
         let reset = Date().addingTimeInterval(60)
         chatGPT.enqueue(.success(
@@ -616,14 +624,14 @@ struct V2ProductionIntegrationTests {
         await waitUntilRefreshIdle(model)
 
         #expect(model.chatGPT.isLoaded)
-        #expect(model.chatGPT.sessionPercent == 40)
+        #expect(model.chatGPT.sessionPercent == nil)
         #expect(model.chatGPT.errorMessage != nil)
         #expect(!model.statusMessage.contains(L10n.sessionExpiredMarker))
     }
 
-    @Test("Elapsed resetAt after a loaded card applies new remaining without payload error")
+    @Test("Elapsed resetAt after a loaded card masks new remaining without payload error")
     @MainActor
-    func elapsedResetAtAfterLoadAppliesNewRemainingWithoutPayloadError() async {
+    func elapsedResetAtAfterLoadMasksNewRemainingWithoutPayloadError() async {
         let chatGPT = ControllableChatGPTUsageService()
         let reset = Date().addingTimeInterval(60)
         chatGPT.enqueue(.success(
@@ -660,15 +668,15 @@ struct V2ProductionIntegrationTests {
         await waitUntilRefreshIdle(model)
 
         #expect(model.chatGPT.isLoaded)
-        #expect(model.chatGPT.sessionPercent == 100)
+        #expect(model.chatGPT.sessionPercent == nil)
         #expect(model.chatGPT.errorMessage == nil)
         #expect(!model.statusMessage.contains(L10n.invalidPayloadMarker))
         #expect(model.v2Snapshot(for: .chatGPT)?.displayedPrimaryMeter?.remainingPercent == 100)
     }
 
-    @Test("Expired Grok weekly on first load commits the short window")
+    @Test("Expired Grok weekly on first load remains unavailable")
     @MainActor
-    func expiredGrokWeeklyOnFirstLoadCommitsShortWindow() async {
+    func expiredGrokWeeklyOnFirstLoadRemainsUnavailable() async {
         let grok = ControllableGrokUsageService()
         let now = Date()
         grok.enqueue(.success(
@@ -698,7 +706,8 @@ struct V2ProductionIntegrationTests {
         #expect(model.grok.isLoaded)
         #expect(model.grok.weeklyAvailable == false)
         #expect(model.grok.sessionPercent == 55)
-        #expect(model.v2Snapshot(for: .grok)?.displayedPrimaryMeter?.meterId == "grok.short")
+        #expect(model.v2Snapshot(for: .grok)?.displayedPrimaryMeter?.meterId == "grok.weekly")
+        #expect(model.grok.menuBarRemainingPercent(for: .grok) == nil)
         #expect(model.grok.errorMessage == nil)
         #expect(!model.statusMessage.contains(L10n.invalidPayloadMarker))
         #expect(model.v2GrokRecoveryState() != .requiresUserAction)
@@ -755,7 +764,8 @@ struct V2ProductionIntegrationTests {
         #expect(model.grok.isLoaded)
         #expect(model.grok.weeklyAvailable == false)
         #expect(model.grok.sessionPercent == 55)
-        #expect(model.v2Snapshot(for: .grok)?.displayedPrimaryMeter?.meterId == "grok.short")
+        #expect(model.v2Snapshot(for: .grok)?.displayedPrimaryMeter?.meterId == "grok.weekly")
+        #expect(model.grok.menuBarRemainingPercent(for: .grok) == nil)
         #expect(model.grok.errorMessage == nil)
         #expect(!model.statusMessage.contains(L10n.invalidPayloadMarker))
     }

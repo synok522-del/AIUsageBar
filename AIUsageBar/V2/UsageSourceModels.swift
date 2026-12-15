@@ -5,6 +5,7 @@ enum UsageProviderID: String, Hashable, Sendable {
     case chatGPT
     case claude
     case grok
+    case antigravity
     case cursor
     case gemini
     case copilot
@@ -30,8 +31,8 @@ enum UsageWindow: String, Hashable, Sendable {
     case unknown
 }
 
-/// User-facing wording is kept separate from provider quota semantics. A
-/// ChatGPT `primary_window` is not assumed to mean a five-hour allowance.
+/// Keep raw values compatible with existing last-good snapshots.
+/// L10n.windowLabel supplies the current verified display wording.
 enum UsageWindowLabel: String, Codable, Hashable, Sendable {
     case primaryWindow
     case secondaryWindow
@@ -39,6 +40,23 @@ enum UsageWindowLabel: String, Codable, Hashable, Sendable {
     case sevenDayWindow
     case shortWindow
     case weeklyWindow
+}
+
+enum UsageUnavailableReason: String, Codable, Equatable, Sendable {
+    case absent
+    case malformed
+    case fetchFailed
+
+    var localizedDescription: String { L10n.unavailableReason(self) }
+
+    static func forError(_ error: Error) -> Self {
+        (error as? UsageReadError)?.reason ?? .fetchFailed
+    }
+}
+
+struct UsageReadError: Error, LocalizedError {
+    let reason: UsageUnavailableReason
+    var errorDescription: String? { L10n.windowDataUnavailable + " · " + reason.localizedDescription }
 }
 
 enum UsageMeterAvailability: String, Codable, Hashable, Sendable {
@@ -64,6 +82,7 @@ struct UsageMeter: Equatable, Sendable {
     var window: UsageWindow
     var windowLabel: UsageWindowLabel = .primaryWindow
     var availability: UsageMeterAvailability = .available
+    var unavailableReason: UsageUnavailableReason? = nil
     var remainingPercent: Int?
     var usedPercent: Int?
     var resetAt: Date?
@@ -124,7 +143,11 @@ struct UsageSnapshot: Equatable, Sendable {
     }
 
     var displayedPrimaryMeter: UsageMeter? {
-        meters.first(where: \.isDisplayedPrimary) ?? meters.first
+        // Ignore legacy primary flags and never fall back to grok.short.
+        if provider == .grok {
+            return meters.first { $0.meterId == "grok.weekly" }
+        }
+        return meters.first(where: \.isDisplayedPrimary) ?? meters.first
     }
 
     func validity(
@@ -161,8 +184,8 @@ struct UsageSnapshot: Equatable, Sendable {
         // secondary quota can cross its own reset boundary independently; it
         // remains expired for meter-specific consumers, but must not blank a
         // still-usable primary card.
-        guard let primaryIndex = meters.firstIndex(where: { $0.isDisplayedPrimary })
-                ?? meters.indices.first else {
+        guard let primary = displayedPrimaryMeter,
+              let primaryIndex = meters.firstIndex(where: { $0.meterId == primary.meterId }) else {
             return .invalid
         }
         switch states[primaryIndex] {

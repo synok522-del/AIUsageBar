@@ -31,6 +31,7 @@ final class UsageViewModel: ObservableObject {
     @Published var claude = UsageInfo()
     @Published var chatGPT = UsageInfo()
     @Published var grok = UsageInfo()
+    @Published var antigravity = UsageInfo()
     @Published var statusMessage = ""
     @Published private(set) var isLoading = false
     @Published private(set) var lastUpdated: Date?
@@ -41,6 +42,8 @@ final class UsageViewModel: ObservableObject {
     @Published private(set) var chatGPTSessionToken: String = ""
 
     @Published private(set) var grokSessionToken: String = ""
+
+    @Published private(set) var antigravityEnabled: Bool = AntigravitySettings.defaultEnabled
 
     private var chatGPTCookieHeader = ""
     private var grokCookieHeader = ""
@@ -60,7 +63,9 @@ final class UsageViewModel: ObservableObject {
     private let grokService: GrokUsageFetching
     private let grokSessionRestorer: GrokSessionRestoring
     private let grokCookieSource: GrokRefreshCookieSource
+    private let antigravityService: any AntigravityUsageFetching
     private let usageNotificationManager: UsageNotificationManager
+    private let persistenceDefaults: UserDefaults
     private let lastGoodStore: LastGoodUsageStoring
     private let backoffStore: HTTPRateLimitBackoffStoring
     private let refreshDeadlines: ProviderRefreshDeadlines
@@ -76,12 +81,14 @@ final class UsageViewModel: ObservableObject {
     /// Claude last-good may be persisted, but cold-launch restore stays off
     /// until P0-5 org pinning can bind the snapshot to a stable organization.
     private static let coldLaunchRestoreProviders: Set<UsageProviderID> = [
-        .chatGPT, .grok
+        .chatGPT, .grok, .antigravity
     ]
 
 
     private var refreshTimer: Timer?
+    private var displayExpiryTimer: Timer?
     private var resetRefreshTimer: Timer?
+    private var antigravityResetRefreshTimer: Timer?
     private var resetRefreshRequests: Set<UsageCacheIdentity> = []
     private let credentialStore: KeychainManager
 
@@ -93,6 +100,7 @@ final class UsageViewModel: ObservableObject {
         grokService: GrokUsageFetching = GrokService(),
         grokSessionRestorer: GrokSessionRestoring? = nil,
         grokCookieSource: GrokRefreshCookieSource? = nil,
+        antigravityService: any AntigravityUsageFetching = AntigravityService(),
         usageNotificationManager: UsageNotificationManager? = nil,
         credentialStore: KeychainManager? = nil,
         persistenceDefaults: UserDefaults? = nil,
@@ -114,6 +122,7 @@ final class UsageViewModel: ObservableObject {
             grokSessionRestorer ?? GrokWebKitSessionRestorer.shared
         self.grokCookieSource =
             grokCookieSource ?? WebSessionManager.shared
+        self.antigravityService = antigravityService
         self.usageNotificationManager =
             usageNotificationManager ?? UsageNotificationManager()
         let defaults = persistenceDefaults ?? {
@@ -122,13 +131,17 @@ final class UsageViewModel: ObservableObject {
             }
             return .standard
         }()
+        self.persistenceDefaults = defaults
+        self.antigravityEnabled = defaults.object(forKey: AntigravitySettings.isEnabledKey) != nil
+            ? defaults.bool(forKey: AntigravitySettings.isEnabledKey)
+            : AntigravitySettings.defaultEnabled
         self.lastGoodStore = lastGoodStore ?? LastGoodUsageStore(defaults: defaults)
         self.backoffStore = backoffStore ?? HTTPRateLimitBackoffStore(defaults: defaults)
         self.refreshDeadlines = refreshDeadlines
         self.now = now
         self.wakeCoalesce = max(0, wakeCoalesce)
 
-        if !KeychainManager.isTestProcess { migrateToKeychain(defaults: .standard) }
+        if !KeychainManager.isTestProcess { migrateToKeychain() }
 
         self.claudeSessionKey =
             self.credentialStore.read(
@@ -184,8 +197,10 @@ final class UsageViewModel: ObservableObject {
 
 
     deinit {
+        displayExpiryTimer?.invalidate()
         refreshTimer?.invalidate()
         resetRefreshTimer?.invalidate()
+        antigravityResetRefreshTimer?.invalidate()
         wakeCoalesceTask?.cancel()
     }
 
@@ -193,39 +208,67 @@ final class UsageViewModel: ObservableObject {
 
     // MARK: - Keychain Migration
 
-    func migrateToKeychain(defaults: UserDefaults = .standard) {
-        let migrations: [(keychainKey: String, defaultsKeys: [String])] = [
-            (StorageKey.claudeSessionKey, [StorageKey.claudeSessionKey]),
-            (
-                StorageKey.chatGPTSessionToken,
-                [StorageKey.chatGPTSessionToken, StorageKey.oldChatGPTSessionToken]
-            ),
-            (StorageKey.chatGPTCookieHeader, [StorageKey.chatGPTCookieHeader]),
-            (StorageKey.grokSessionToken, [StorageKey.grokSessionToken]),
-            (StorageKey.grokCookieHeader, [StorageKey.grokCookieHeader])
-        ]
+    private func migrateToKeychain() {
 
-        for migration in migrations {
-            // An already readable canonical Keychain item is authoritative and
-            // permits cleanup of stale defaults residue. When importing from
-            // defaults, select only the highest-priority non-empty alias; a
-            // failed write must never fall through to an older credential.
-            let existingCredential = credentialStore.read(migration.keychainKey)
-            if existingCredential?.isEmpty ?? true {
-                guard let preferredValue = migration.defaultsKeys.lazy
-                    .compactMap({ defaults.string(forKey: $0) })
-                    .first(where: { !$0.isEmpty }),
-                      credentialStore.save(preferredValue, forKey: migration.keychainKey),
-                      credentialStore.read(migration.keychainKey) == preferredValue else {
-                    continue
-                }
+        let defaults = UserDefaults.standard
+
+
+        // Claude
+
+        if self.credentialStore.read(
+            StorageKey.claudeSessionKey
+        ) == nil {
+
+            if let oldValue = defaults.string(
+                forKey: StorageKey.claudeSessionKey
+            ) {
+
+                self.credentialStore.save(
+                    oldValue,
+                    forKey: StorageKey.claudeSessionKey
+                )
+
+                defaults.removeObject(
+                    forKey: StorageKey.claudeSessionKey
+                )
             }
+        }
 
-            // Cleanup is allowed only when the canonical item was already
-            // securely readable or the preferred defaults value was saved and
-            // confirmed as that exact canonical value.
-            for defaultsKey in migration.defaultsKeys {
-                defaults.removeObject(forKey: defaultsKey)
+
+        // ChatGPT 新 key
+
+        if self.credentialStore.read(
+            StorageKey.chatGPTSessionToken
+        ) == nil {
+
+
+            let newValue =
+            defaults.string(
+                forKey: StorageKey.chatGPTSessionToken
+            )
+
+
+            let oldValue =
+            defaults.string(
+                forKey: StorageKey.oldChatGPTSessionToken
+            )
+
+
+            if let token = newValue ?? oldValue {
+
+                self.credentialStore.save(
+                    token,
+                    forKey: StorageKey.chatGPTSessionToken
+                )
+
+
+                defaults.removeObject(
+                    forKey: StorageKey.chatGPTSessionToken
+                )
+
+                defaults.removeObject(
+                    forKey: StorageKey.oldChatGPTSessionToken
+                )
             }
         }
     }
@@ -434,6 +477,31 @@ final class UsageViewModel: ObservableObject {
         }
     }
 
+    func setAntigravityEnabled(_ enabled: Bool) {
+        guard antigravityEnabled != enabled else {
+            return
+        }
+
+        antigravityEnabled = enabled
+        persistenceDefaults.set(enabled, forKey: AntigravitySettings.isEnabledKey)
+
+        if enabled {
+            antigravity = UsageInfo()
+            requestRefresh(.antigravity)
+        } else {
+            abortProviderLane(.antigravity)
+            antigravity = UsageInfo()
+            usageNotificationManager.resetTracking(for: .antigravity)
+            let accountKey = AntigravityProductionUsageSource.localCLIAccountKey
+            v2.invalidateProvider(.antigravity, accountKey: accountKey)
+            lastGoodStore.remove(provider: .antigravity, accountKey: accountKey)
+            resetRefreshRequests = Set(resetRefreshRequests.filter { $0.provider != .antigravity })
+            scheduleDisplayExpiry(now: now())
+            scheduleAntigravityResetRefresh(now: now())
+            clearStatusMessage(for: "Antigravity")
+        }
+    }
+
 
 
     // MARK: - Refresh
@@ -441,6 +509,7 @@ final class UsageViewModel: ObservableObject {
     func refreshAll(trigger: UsageRefreshTrigger = .automatic) async {
         async let chatGPTRefresh: Bool = refreshLane(.chatGPT)
         async let claudeRefresh: Bool = refreshLane(.claude)
+        async let antigravityRefresh: Bool = antigravityEnabled ? refreshLane(.antigravity) : false
 
         // A manual click during an in-flight automatic Grok refresh waits for
         // that cycle, then gets its own explicit opportunity to clear a latch.
@@ -474,13 +543,17 @@ final class UsageViewModel: ObservableObject {
             .grok,
             manualGrokLatchReset: manualLatchReset
         )
-        let (chatGPTSucceeded, claudeSucceeded) = await (chatGPTRefresh, claudeRefresh)
-        _ = (claudeSucceeded, chatGPTSucceeded, grokSucceeded)
+        let (chatGPTSucceeded, claudeSucceeded, antigravitySucceeded) = await (
+            chatGPTRefresh,
+            claudeRefresh,
+            antigravityRefresh
+        )
+        _ = (claudeSucceeded, chatGPTSucceeded, grokSucceeded, antigravitySucceeded)
     }
 
     func handleWake() {
         let providers = Set([
-            UsageProviderID.chatGPT, .claude, .grok
+            UsageProviderID.chatGPT, .claude, .grok, .antigravity
         ].filter { lanes.isInFlight($0) })
         coalescedWakeExclusions.formUnion(providers)
         wakeCoalesceTask?.cancel()
@@ -531,6 +604,9 @@ final class UsageViewModel: ObservableObject {
     private func refreshWakeLanes(excluding excluded: Set<UsageProviderID>) async {
         async let chatGPTRefresh = refreshWakeLane(.chatGPT, excluding: excluded)
         async let claudeRefresh = refreshWakeLane(.claude, excluding: excluded)
+        async let antigravityRefresh = antigravityEnabled
+            ? refreshWakeLane(.antigravity, excluding: excluded)
+            : false
 
         let grokSucceeded: Bool
         if excluded.contains(.grok) {
@@ -539,11 +615,12 @@ final class UsageViewModel: ObservableObject {
             grokSucceeded = await refreshLane(.grok)
         }
 
-        let (chatGPTSucceeded, claudeSucceeded) = await (
+        let (chatGPTSucceeded, claudeSucceeded, antigravitySucceeded) = await (
             chatGPTRefresh,
-            claudeRefresh
+            claudeRefresh,
+            antigravityRefresh
         )
-        _ = (chatGPTSucceeded, claudeSucceeded, grokSucceeded)
+        _ = (chatGPTSucceeded, claudeSucceeded, grokSucceeded, antigravitySucceeded)
     }
 
     private func refreshWakeLane(
@@ -646,6 +723,7 @@ final class UsageViewModel: ObservableObject {
                     v2.grokRecovery.abortInFlightRecovery()
                 }
                 applyDeadlineOutcome(provider)
+                evaluateNotifications()
                 return false
             }
             return lanes.claimedSuccess(provider, epoch: epoch)
@@ -667,6 +745,8 @@ final class UsageViewModel: ObservableObject {
                 epoch: epoch,
                 manualGrokLatchReset: manualGrokLatchReset
             )
+        case .antigravity:
+            return await refreshAntigravity(epoch: epoch)
         default:
             return false
         }
@@ -681,6 +761,8 @@ final class UsageViewModel: ObservableObject {
             applyFailureState(&claude, providerName: "Claude", error: error)
         case .grok:
             applyFailureState(&grok, providerName: "Grok", error: error)
+        case .antigravity:
+            applyAntigravityFailure(AntigravityServiceError.timedOut)
         default:
             break
         }
@@ -706,6 +788,8 @@ final class UsageViewModel: ObservableObject {
             return UsageIdentity.accountKey(from: claudeSessionKey)
         case .grok:
             return UsageIdentity.accountKey(from: grokSessionToken)
+        case .antigravity:
+            return antigravityEnabled ? AntigravityProductionUsageSource.localCLIAccountKey : nil
         default:
             return nil
         }
@@ -728,6 +812,8 @@ final class UsageViewModel: ObservableObject {
             generationMatches = v2.claudeRecovery.shouldCommit(captured: capturedGeneration)
         case .grok:
             generationMatches = true
+        case .antigravity:
+            generationMatches = antigravityEnabled && v2.antigravityRecovery.shouldCommit(captured: capturedGeneration)
         default:
             generationMatches = false
         }
@@ -808,11 +894,13 @@ final class UsageViewModel: ObservableObject {
     private func evaluateNotifications() {
         let snapshots = v2.lastSnapshots.filter {
             !v2.restoredFromPersistence.contains($0.key)
+                && ($0.key != .antigravity || antigravityEnabled)
         }
         usageNotificationManager.evaluate(
             claude: claude,
             chatGPT: chatGPT,
             grok: grok,
+            antigravity: antigravityEnabled ? antigravity : UsageInfo(),
             snapshots: snapshots
         )
     }
@@ -820,6 +908,9 @@ final class UsageViewModel: ObservableObject {
     private func restorePersistedLastGoodIfNeeded(now: Date = Date()) {
         restorePersistedLastGood(for: .chatGPT, now: now)
         restorePersistedLastGood(for: .grok, now: now)
+        if antigravityEnabled {
+            restorePersistedLastGood(for: .antigravity, now: now)
+        }
         // Claude disk restore is intentionally skipped until P0-5 org pinning
         // can bind usage to a stable organization. Persistence still runs after
         // a verified network commit so the data is ready once org pin lands.
@@ -847,10 +938,17 @@ final class UsageViewModel: ObservableObject {
             claude = info
         case .grok:
             grok = info
+        case .antigravity:
+            antigravity = info
         default:
             break
         }
-        scheduleNextResetRefresh(now: now)
+        if provider == .antigravity {
+            scheduleDisplayExpiry(now: now)
+            scheduleAntigravityResetRefresh(now: now)
+        } else {
+            scheduleNextResetRefresh(now: now)
+        }
     }
 
     private func grokCookiesBounded() async -> [HTTPCookie] {
@@ -878,6 +976,8 @@ final class UsageViewModel: ObservableObject {
 
         resetRefreshTimer?.invalidate()
         resetRefreshTimer = nil
+        antigravityResetRefreshTimer?.invalidate()
+        antigravityResetRefreshTimer = nil
         refreshTimer = Timer.scheduledTimer(
             withTimeInterval: 600,
             repeats: true
@@ -895,6 +995,7 @@ final class UsageViewModel: ObservableObject {
 
         }
         scheduleNextResetRefresh()
+        scheduleAntigravityResetRefresh()
     }
 
 
@@ -1638,11 +1739,10 @@ final class UsageViewModel: ObservableObject {
             errorMessage: nil,
             isStale: false,
             observedAt: observedAt,
-            organizationDiagnostic: ClaudeOrganizationPresentation.diagnostic(
-                organizationID: usage.organizationID,
-                name: usage.organizationName
-            )
-        )
+            weeklyUnavailableReason: usage.weeklyUnavailableReason,
+            sessionResetAt: usage.sessionResetAt,
+            weeklyResetAt: usage.weeklyResetAt
+        ).current(at: now())
         clearStatusMessage(for: "Claude")
     }
 
@@ -1660,8 +1760,11 @@ final class UsageViewModel: ObservableObject {
             isLoaded: true,
             errorMessage: nil,
             isStale: false,
-            observedAt: observedAt
-        )
+            observedAt: observedAt,
+            weeklyUnavailableReason: usage.weeklyUnavailableReason,
+            sessionResetAt: usage.sessionResetAt,
+            weeklyResetAt: usage.weeklyResetAt
+        ).current(at: now())
         clearStatusMessage(for: "ChatGPT")
     }
 
@@ -1681,9 +1784,133 @@ final class UsageViewModel: ObservableObject {
             isLoaded: true,
             errorMessage: nil,
             isStale: false,
-            observedAt: observedAt
-        )
+            observedAt: observedAt,
+            weeklyUnavailableReason: usage.weeklyUnavailableReason,
+            sessionResetAt: usage.sessionResetAt,
+            weeklyResetAt: usage.weeklyResetAt
+        ).current(at: now())
         clearStatusMessage(for: "Grok")
+    }
+
+    // MARK: - Antigravity
+
+    private func refreshAntigravity(epoch: UInt) async -> Bool {
+        guard antigravityEnabled else {
+            return false
+        }
+
+        let expectedAccountKey = AntigravityProductionUsageSource.localCLIAccountKey
+        let captured = v2.antigravityRecovery.generation
+        v2.noteFetch(.antigravity)
+        let source = AntigravityProductionUsageSource(
+            service: antigravityService,
+            now: now
+        )
+
+        do {
+            let snapshot = try await source.fetchSnapshot()
+            guard canCommit(
+                provider: .antigravity,
+                epoch: epoch,
+                capturedGeneration: captured,
+                expectedAccountKey: expectedAccountKey
+            ) else {
+                return false
+            }
+            guard let usage = source.lastUsage else {
+                return false
+            }
+
+            try Task.checkCancellation()
+            guard canCommit(
+                provider: .antigravity,
+                epoch: epoch,
+                capturedGeneration: captured,
+                expectedAccountKey: expectedAccountKey
+            ) else {
+                return false
+            }
+            guard lanes.claim(.antigravity, epoch: epoch, success: true) else {
+                return false
+            }
+            guard commitV2Snapshot(snapshot, now: now()) else {
+                throw AntigravityServiceError.malformedOutput
+            }
+            finishLane(.antigravity, epoch: epoch)
+            applyAntigravity(usage, observedAt: snapshot.asOf)
+            evaluateNotifications()
+            lastUpdated = now()
+            return true
+        } catch {
+            guard canCommit(
+                provider: .antigravity,
+                epoch: epoch,
+                capturedGeneration: captured,
+                expectedAccountKey: expectedAccountKey
+            ) else {
+                return false
+            }
+            applyAntigravityFailure(error)
+            evaluateNotifications()
+            return false
+        }
+    }
+
+    private func applyAntigravity(_ usage: AntigravityUsage, observedAt: Date) {
+        antigravity = UsageInfo(
+            sessionPercent: usage.sessionRemainingPercent,
+            weeklyPercent: usage.weeklyRemainingPercent ?? 0,
+            weeklyAvailable: usage.weeklyRemainingPercent != nil,
+            weeklyUnavailable: usage.weeklyRemainingPercent == nil,
+            resetText: usage.resetText,
+            weeklyResetText: usage.weeklyResetText,
+            sessionResetText: usage.resetText,
+            sessionWindowLabel: .fiveHourWindow,
+            weeklyWindowLabel: .weeklyWindow,
+            isLoaded: true,
+            errorMessage: nil,
+            isStale: false,
+            observedAt: observedAt,
+            weeklyUnavailableReason: usage.weeklyUnavailableReason,
+            sessionResetAt: usage.sessionResetAt,
+            weeklyResetAt: usage.weeklyResetAt
+        ).current(at: now())
+        clearStatusMessage(for: "Antigravity")
+    }
+
+    private func applyAntigravityFailure(_ error: Error) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return
+        }
+
+        let mappedError: AntigravityServiceError
+        if let serviceError = error as? AntigravityServiceError {
+            mappedError = serviceError
+        } else if error is ProviderRefreshTimeoutError {
+            mappedError = .timedOut
+        } else {
+            mappedError = .nonZeroExit(-1)
+        }
+
+        switch mappedError {
+        case .cliNotFound, .signInRequired:
+            let accountKey = AntigravityProductionUsageSource.localCLIAccountKey
+            v2.invalidateProvider(.antigravity, accountKey: accountKey)
+            lastGoodStore.remove(provider: .antigravity, accountKey: accountKey)
+            let message = mappedError.localizedDescription
+            antigravity = UsageInfo(
+                sessionPercent: nil,
+                weeklyPercent: 0,
+                weeklyAvailable: false,
+                weeklyUnavailable: true,
+                isLoaded: false,
+                errorMessage: message,
+                unavailableReason: .forError(mappedError)
+            )
+            statusMessage = L10n.providerError("Antigravity", message)
+        case .timedOut, .nonZeroExit, .malformedOutput:
+            applyFailureState(&antigravity, providerName: "Antigravity", error: mappedError)
+        }
     }
 
     private func applyGrokFailure(
@@ -1714,7 +1941,12 @@ final class UsageViewModel: ObservableObject {
             })
             lastGoodStore.save(snapshot)
         }
-        scheduleNextResetRefresh(now: now)
+        if snapshot.provider == .antigravity {
+            scheduleDisplayExpiry(now: now)
+            scheduleAntigravityResetRefresh(now: now)
+        } else {
+            scheduleNextResetRefresh(now: now)
+        }
         return true
     }
 
@@ -1732,11 +1964,41 @@ final class UsageViewModel: ObservableObject {
         )
     }
 
+    // Repaint both meters at their boundaries without requesting another fetch.
+    private func scheduleDisplayExpiry(now: Date) {
+        displayExpiryTimer?.invalidate()
+        guard let boundary = v2.lastSnapshots.values
+            .filter({ $0.provider != .antigravity || antigravityEnabled })
+            .flatMap(\.meters)
+            .compactMap(\.resetAt).filter({ $0 > now }).min() else { return }
+        let timer = Timer(timeInterval: boundary.timeIntervalSince(now), repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let now = self.now()
+                self.expireDisplayedMeters(now: now)
+                self.scheduleDisplayExpiry(now: now)
+            }
+        }
+        displayExpiryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func expireDisplayedMeters(now: Date) {
+        chatGPT = chatGPT.current(at: now)
+        claude = claude.current(at: now)
+        grok = grok.current(at: now)
+        if antigravityEnabled {
+            antigravity = antigravity.current(at: now)
+        }
+    }
+
     private func scheduleNextResetRefresh(now: Date = Date()) {
+        scheduleDisplayExpiry(now: now)
         resetRefreshTimer?.invalidate()
         resetRefreshTimer = nil
 
         guard let nextReset = v2.lastSnapshots.values
+            .filter({ $0.provider != .antigravity })
             .compactMap({ $0.displayedPrimaryMeter?.resetAt })
             .filter({ $0 > now })
             .min() else {
@@ -1752,6 +2014,29 @@ final class UsageViewModel: ObservableObject {
                 guard let self else { return }
                 self.resetRefreshTimer = nil
                 self.expireInvalidUsage()
+            }
+        }
+    }
+
+    private func scheduleAntigravityResetRefresh(now: Date = Date()) {
+        antigravityResetRefreshTimer?.invalidate()
+        antigravityResetRefreshTimer = nil
+
+        guard antigravityEnabled,
+              let nextAntigravityReset = v2.lastSnapshots[.antigravity]?.displayedPrimaryMeter?.resetAt,
+              nextAntigravityReset > now else {
+            return
+        }
+
+        let interval = max(0.1, nextAntigravityReset.timeIntervalSince(now))
+        antigravityResetRefreshTimer = Timer.scheduledTimer(
+            withTimeInterval: interval,
+            repeats: false
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.antigravityResetRefreshTimer = nil
+                self.expireAntigravityUsage(now: self.now())
             }
         }
     }
@@ -1803,9 +2088,50 @@ final class UsageViewModel: ObservableObject {
         backoffStore.backoffUntil(provider: provider, accountKey: accountKey, now: now ?? self.now())
     }
 
+    var hasScheduledAntigravityResetTimer: Bool {
+        antigravityResetRefreshTimer != nil
+    }
+
+    func hasResetRefreshRequest(for provider: UsageProviderID) -> Bool {
+        resetRefreshRequests.contains { $0.provider == provider }
+    }
+
+    @discardableResult
+    func fireAntigravityResetTimerForTesting() -> Bool {
+        guard let timer = antigravityResetRefreshTimer else {
+            return false
+        }
+        timer.fire()
+        return true
+    }
+
+    func seedAntigravitySnapshotForTesting(_ snapshot: UsageSnapshot) {
+        guard snapshot.provider == .antigravity else {
+            return
+        }
+        v2.lastSnapshots[.antigravity] = snapshot
+    }
+
+    func expireAntigravityUsage(now: Date = Date()) {
+        expireDisplayedMeters(now: now)
+        guard antigravityEnabled,
+              let snapshot = v2.lastSnapshots[.antigravity],
+              snapshot.validity(
+                  now: now,
+                  expectedAccountKey: snapshot.accountKey
+              ) == .expired,
+              let identity = resetRefreshIdentity(for: snapshot),
+              resetRefreshRequests.insert(identity).inserted else {
+            return
+        }
+
+        requestRefresh(.antigravity)
+    }
+
     func expireInvalidUsage(now: Date = Date()) {
+        expireDisplayedMeters(now: now)
         var shouldRefresh = false
-        for snapshot in v2.lastSnapshots.values {
+        for snapshot in v2.lastSnapshots.values where snapshot.provider != .antigravity {
             guard snapshot.validity(
                 now: now,
                 expectedAccountKey: snapshot.accountKey

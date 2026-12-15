@@ -93,6 +93,35 @@ final class GrokProductionUsageSource: UsageSource {
     }
 }
 
+final class AntigravityProductionUsageSource: UsageSource {
+    static let localCLIAccountKey = "local-cli"
+
+    let service: any AntigravityUsageFetching
+    let now: () -> Date
+    private(set) var lastUsage: AntigravityUsage?
+    var provider: UsageProviderID { .antigravity }
+    var sourceType: UsageSourceType { .officialLocalQuotaState }
+
+    init(
+        service: any AntigravityUsageFetching,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.service = service
+        self.now = now
+    }
+
+    func fetchSnapshot() async throws -> UsageSnapshot {
+        let observedAt = now()
+        let usage = try await service.fetchUsage(now: observedAt)
+        lastUsage = usage
+        return V1UsageAdapters.antigravitySnapshot(
+            usage: usage,
+            accountKey: Self.localCLIAccountKey,
+            asOf: observedAt
+        )
+    }
+}
+
 enum GrokV2RecoveryGate {
     static func isRecovered(
         snapshot: UsageSnapshot?,
@@ -134,6 +163,7 @@ struct V2RuntimeState {
     var grokRecovery = RecoveryCoordinator()
     var chatGPTRecovery = RecoveryCoordinator()
     var claudeRecovery = RecoveryCoordinator()
+    var antigravityRecovery = RecoveryCoordinator()
     var lastSnapshots: [UsageProviderID: UsageSnapshot] = [:]
     var restoredFromPersistence: Set<UsageProviderID> = []
     var pathInvocations = 0
@@ -142,6 +172,18 @@ struct V2RuntimeState {
     mutating func noteFetch(_ provider: UsageProviderID) {
         pathInvocations += 1
         fetchInvocations[provider, default: 0] += 1
+    }
+
+    private func hasCurrentWeekly(_ snapshot: UsageSnapshot, now: Date) -> Bool {
+        guard snapshot.provider == .chatGPT
+            || snapshot.provider == .claude
+            || snapshot.provider == .antigravity else { return false }
+        return snapshot.meters.contains {
+            ($0.meterId == "chatgpt.secondary_window"
+                || $0.meterId == "claude.seven_day"
+                || $0.meterId == "antigravity.weekly") &&
+            $0.remainingPercent != nil && ($0.resetAt ?? .distantFuture) > now
+        }
     }
 
     @discardableResult
@@ -161,10 +203,8 @@ struct V2RuntimeState {
             cache.store(snapshot)
             return true
         case .expired:
-            // A loaded card may apply a rolled remaining% even when the
-            // provider still echoes the elapsed resetAt. First load stays
-            // unpublished so an expired response cannot reach empty UI.
-            guard lastSnapshots[snapshot.provider] != nil else {
+            // Keep the snapshot for refresh tracking. Presentation masks expired meters.
+            guard lastSnapshots[snapshot.provider] != nil || hasCurrentWeekly(snapshot, now: now) else {
                 return false
             }
             lastSnapshots[snapshot.provider] = snapshot
@@ -193,12 +233,12 @@ struct V2RuntimeState {
         }
 
         switch snapshot.validity(now: now, expectedAccountKey: expectedAccountKey) {
-        case .fresh, .staleButValid:
+        case .expired where !hasCurrentWeekly(snapshot, now: now), .invalid:
+            return false
+        case .fresh, .staleButValid, .expired:
             lastSnapshots[snapshot.provider] = snapshot
             restoredFromPersistence.insert(snapshot.provider)
             return true
-        case .expired, .invalid:
-            return false
         }
     }
 
@@ -210,6 +250,8 @@ struct V2RuntimeState {
             chatGPTRecovery.invalidate()
         case .claude:
             claudeRecovery.invalidate()
+        case .antigravity:
+            antigravityRecovery.invalidate()
         default:
             break
         }

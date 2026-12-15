@@ -102,6 +102,7 @@ struct ProviderRefreshDeadlines: Equatable, Sendable {
     var claude: TimeInterval
     var grok: TimeInterval
     var cookieStore: TimeInterval
+    var antigravity: TimeInterval = 20
 
     static let production = ProviderRefreshDeadlines(
         chatGPT: 60,
@@ -109,7 +110,8 @@ struct ProviderRefreshDeadlines: Equatable, Sendable {
         // Grok restore is budgeted at 20s plus two 15s HTTP attempts and
         // bounded cookie waits, so 60s is too tight for a single logical flight.
         grok: 90,
-        cookieStore: 8
+        cookieStore: 8,
+        antigravity: 20
     )
 
     func timeout(for provider: UsageProviderID) -> TimeInterval {
@@ -120,6 +122,8 @@ struct ProviderRefreshDeadlines: Equatable, Sendable {
             return claude
         case .grok:
             return grok
+        case .antigravity:
+            return antigravity
         default:
             return chatGPT
         }
@@ -144,10 +148,24 @@ enum StaleUsagePresentation {
         L10n.lastUpdated(relative(asOf: asOf, now: now))
     }
 
-    static func relative(asOf: Date, now: Date = Date()) -> String {
+    static func relative(asOf: Date, now: Date = Date(), locale: Locale = .current) -> String {
         let formatter = RelativeDateTimeFormatter()
-        formatter.locale = .current
+        formatter.locale = locale
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: asOf, relativeTo: now)
+        formatter.dateTimeStyle = .named
+        // Clamp clock skew and use explicit recent-past wording for fresh observations.
+        let clampedAsOf = min(asOf, now)
+        if now.timeIntervalSince(clampedAsOf) < 60 {
+            let language = Bundle.preferredLocalizations(
+                from: L10n.bundle.localizations, forPreferences: [locale.identifier]
+            ).first
+            let localizedBundle = language
+                .flatMap { L10n.bundle.path(forResource: $0, ofType: "lproj") }
+                .flatMap(Bundle.init(path:)) ?? L10n.bundle
+            return localizedBundle.localizedString(
+                forKey: "status.justNow", value: "just now", table: "Localizable"
+            )
+        }
+        return formatter.localizedString(for: clampedAsOf, relativeTo: now)
     }
 }

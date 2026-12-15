@@ -43,20 +43,24 @@ enum L10n {
 
     static var fiveHours: String { tr("meter.fiveHours", "5 hours") }
     static var weekly: String { tr("meter.weekly", "Weekly") }
-    static var primaryWindow: String { tr("meter.primaryWindow", "Primary window") }
-    static var secondaryWindow: String { tr("meter.secondaryWindow", "Secondary window") }
-    static var fiveHourWindow: String { tr("meter.fiveHourWindow", "5-hour window") }
-    static var sevenDayWindow: String { tr("meter.sevenDayWindow", "7-day window") }
+    static func unavailableReason(_ reason: UsageUnavailableReason) -> String {
+        switch reason {
+        case .absent: tr("meter.reason.absent", "Data missing")
+        case .malformed: tr("meter.reason.malformed", "Unexpected data")
+        case .fetchFailed: tr("meter.reason.fetchFailed", "Fetch failed")
+        }
+    }
+
     static var windowDataUnavailable: String {
-        tr("meter.windowDataUnavailable", "Window data unavailable")
+        tr("meter.windowDataUnavailable", "Data unavailable")
     }
 
     static func windowLabel(_ label: UsageWindowLabel) -> String {
         switch label {
-        case .primaryWindow: primaryWindow
-        case .secondaryWindow: secondaryWindow
-        case .fiveHourWindow: fiveHourWindow
-        case .sevenDayWindow: sevenDayWindow
+        case .primaryWindow: fiveHours
+        case .secondaryWindow: weekly
+        case .fiveHourWindow: fiveHours
+        case .sevenDayWindow: weekly
         case .shortWindow: shortWindow
         case .weeklyWindow: weekly
         }
@@ -74,23 +78,14 @@ enum L10n {
     static func lastUpdated(_ relative: String) -> String {
         tr("status.lastUpdated", "Last updated %@", relative)
     }
-    static func providerUpdated(_ relative: String) -> String {
-        tr("status.providerUpdated", "Updated %@", relative)
-    }
     static func providerDataStale(_ relative: String) -> String {
         tr("status.providerDataStale", "Stale data · last updated %@", relative)
     }
     static func providerRefreshFailed(_ relative: String) -> String {
-        tr("status.providerRefreshFailed", "Refresh failed · showing data from %@", relative)
+        tr("status.providerRefreshFailed", "Refresh failed · data last updated %@", relative)
     }
     static func providerRefreshFailedStale(_ relative: String) -> String {
-        tr("status.providerRefreshFailedStale", "Refresh failed · showing stale data from %@", relative)
-    }
-    static func claudeOrganizationNamed(_ name: String, _ suffix: String) -> String {
-        tr("status.claudeOrganizationNamed", "Organization: %@ · ID …%@", name, suffix)
-    }
-    static func claudeOrganizationID(_ suffix: String) -> String {
-        tr("status.claudeOrganizationID", "Organization ID ends in %@", suffix)
+        tr("status.providerRefreshFailedStale", "Refresh failed · stale data, last updated %@", relative)
     }
     static var claudeOrganizationUnavailable: String {
         tr("error.claudeOrganizationUnavailable", "Claude organization information is unavailable")
@@ -123,6 +118,16 @@ enum L10n {
     }
 
     // MARK: - Settings
+
+    static var antigravityCLINotFound: String {
+        tr("antigravity.cliNotFound", "Install the Antigravity CLI")
+    }
+    static var antigravitySignInRequired: String {
+        tr("antigravity.signInRequired", "Sign in to the Antigravity CLI")
+    }
+    static var antigravitySettingsHelp: String {
+        tr("settings.antigravityHelp", "Show Gemini usage from the Antigravity CLI")
+    }
 
     static var lowUsageNotifications: String {
         tr("settings.lowUsageNotifications", "Low Usage Notifications")
@@ -209,6 +214,9 @@ enum L10n {
     }
     static func remainingUsageThree(_ first: String, _ second: String, _ third: String) -> String {
         tr("menubar.remaining.three", "%@, %@, and %@ remaining", first, second, third)
+    }
+    static func remainingUsageFour(_ first: String, _ second: String, _ third: String, _ fourth: String) -> String {
+        tr("menubar.remaining.four", "%@, %@, %@, and %@ remaining", first, second, third, fourth)
     }
     static func remainingUsageA11y(_ name: String) -> String {
         tr("menubar.a11y.remaining", "%@ remaining usage", name)

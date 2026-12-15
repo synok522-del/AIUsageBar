@@ -136,6 +136,25 @@ enum ServiceSupport {
         return clampedPercent(value)
     }
 
+    static func usageDictionary(_ value: Any?) throws -> [String: Any] {
+        guard let value, !(value is NSNull) else { throw UsageReadError(reason: .absent) }
+        guard let dictionary = value as? [String: Any] else { throw UsageReadError(reason: .malformed) }
+        return dictionary
+    }
+
+    static func usageNumber(_ value: Any?) throws -> Double {
+        guard let value, !(value is NSNull) else { throw UsageReadError(reason: .absent) }
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite else {
+            throw UsageReadError(reason: .malformed)
+        }
+        return number.doubleValue
+    }
+
+    static func usagePercent(_ value: Any?) throws -> Int {
+        clampedPercent(try usageNumber(value))
+    }
+
     static func resetText(_ value: Any?, now: Date = Date()) -> String {
         guard let date = resetDate(value) else {
             return ""
@@ -391,5 +410,40 @@ final class QuotaRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked 
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(Self.permits(original: response.url, destination: request.url) ? request : nil)
+    }
+}
+
+/// Parse each quota independently, keeping reset metadata only for usable readings.
+struct UsageWindowPair {
+    let session: [String: Any]?
+    let weekly: [String: Any]?
+    let sessionRemaining: Int?
+    let weeklyRemaining: Int?
+    let weeklyReason: UsageUnavailableReason?
+
+    init(session: Any?, weekly: Any?, field: String, allowUnmapped: Bool = false) throws {
+        func read(_ raw: Any?) throws -> ([String: Any], Int) {
+            let window = try ServiceSupport.usageDictionary(raw)
+            return (window, 100 - (try ServiceSupport.usagePercent(window[field])))
+        }
+        let week: ([String: Any], Int)?
+        do {
+            week = try read(weekly)
+            weeklyReason = nil
+        } catch {
+            week = nil
+            weeklyReason = .forError(error)
+        }
+        self.weekly = week?.0
+        weeklyRemaining = week?.1
+        let short: ([String: Any], Int)?
+        do {
+            short = try read(session)
+        } catch {
+            guard week != nil || allowUnmapped else { throw error }
+            short = nil
+        }
+        self.session = short?.0
+        sessionRemaining = short?.1
     }
 }

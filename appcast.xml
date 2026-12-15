@@ -4,6 +4,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>AIUsageBar</title>
         <item>
+            <title>1.2.0</title>
+            <pubDate>Tue, 15 Dec 2026 14:40:00 +0800</pubDate>
+            <sparkle:version>6</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <description xml:lang="zh-Hant"><![CDATA[<h3>1.2.0 更新內容</h3><ul><li>新增 Antigravity（Gemini）用量卡，可在設定中開啟</li><li>ChatGPT 與 Claude 標籤改為「5小時／每週」，Grok 只顯示每週用量</li><li>重置時間以一行顯示</li><li>資料讀不到或已過期時，不再顯示成目前數字</li><li>修正數個顯示與穩定性問題</li></ul>]]></description>
+            <description xml:lang="en"><![CDATA[<h3>What's new in 1.2.0</h3><ul><li>New Antigravity (Gemini) usage card, available in Settings</li><li>ChatGPT and Claude rows are labeled "5 hours" and "Weekly"; Grok shows weekly usage only</li><li>Reset times are shown on one line</li><li>Missing or out-of-date data is no longer shown as a current value</li><li>Several display and stability fixes</li></ul>]]></description>
+            <enclosure url="https://github.com/synok522-del/AIUsageBar/releases/download/v1.2.0/AIUsageBar-1.2.0-build6.dmg" length="4161048" type="application/octet-stream" sparkle:edSignature="r1si+maAQRaWKvEzR4HUQ3Nk/R9riKRorICQCqinLMCjkMK9SP3/ygb5CLGNL6ekiWf/JyuEEvfsaGRbp/E9DQ=="></enclosure>
+        </item>
+        <item>
             <title>1.1.0</title>
             <pubDate>Sat, 26 Sep 2026 20:41:17 +0800</pubDate>
             <sparkle:version>5</sparkle:version>
@@ -13,6 +23,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: C9eyuU9IKKq0BQqfm5N7M3ga7/ly5lg8eqhM19j8iZA8kjS2uxXDLGkXjiAHYt6sdYPMghDijZGWj5VFsCO9Bw==
-length: 1058
+edSignature: OEd7pQFGlcm1YEY5eiNZZncLjsRXyRtxyIYxDlBT+iqHvAZhYv3AAUgigcRQJ8HVHDq14jyfAhecCFwDeHCeAQ==
+length: 2532
 -->
